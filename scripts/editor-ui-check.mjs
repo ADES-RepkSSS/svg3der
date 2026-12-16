@@ -340,6 +340,19 @@ async function ctrlClickPointRow(name) {
   await sleep(250);
 }
 
+async function clickPointRow(name) {
+  const clicked = await evaluate(`(() => {
+    const row = [...document.querySelectorAll('.editor-point-row')].find(
+      (candidate) => candidate.innerText.includes(${JSON.stringify(name)})
+    );
+    if (!row) return false;
+    row.click();
+    return true;
+  })()`);
+  if (!clicked) throw new Error(`Point row not found: ${name}`);
+  await sleep(300);
+}
+
 async function ctrlClickObjectRowByName(name) {
   const clicked = await evaluate(`(() => {
     const row = [...document.querySelectorAll('.editor-object-row')].find(
@@ -1362,6 +1375,7 @@ await waitForEngine();
 await runScript(
   [
     'add point name=rotCenter x=0 y=0',
+    'add point name=rotPointSource x=0 y=2',
     'add guide name=rotSource x1=1 y1=0 x2=2 y2=0',
     'add guide name=rotSource2 x1=0 y1=2 x2=0 y2=3',
   ].join('\n'),
@@ -1413,6 +1427,17 @@ if (sections.objects.filter((row) => row.text.includes('旋转')).length < 2) {
   throw new Error(`R did not create a second rotated copy: ${JSON.stringify(sections.objects)}`);
 }
 await screenshot('editor-v6-rotate-once-repeat.png');
+
+// Point sources are role candidates too; when only sources are selected, R
+// must keep the remembered centre instead of treating the source as a centre.
+await clickPointRow('rotPointSource');
+await pressKey('r', 'KeyR', 82);
+await sleep(600);
+state = await readState();
+if (!state.equation.includes('rotPointSource') || !state.equation.includes('绕 rotCenter 旋转 90°')) {
+  throw new Error(`R with a point source did not reuse the remembered centre: ${state.equation}`);
+}
+console.log('R repeat with point source + remembered centre OK');
 
 await ensurePointsExpanded();
 await clickListRow('对象', 'rotSource');

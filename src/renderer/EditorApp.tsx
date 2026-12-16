@@ -2331,17 +2331,20 @@ export default function EditorApp() {
     if (choice?.startsWith('axis:')) {
       const axisId = choice.slice('axis:'.length);
       const axisStillSelected = selectedObjectIds.includes(axisId);
-      const hasLineInSelection = selectedObjectsOnActivePlane.some((object) =>
+      const lineCount = selectedObjectsOnActivePlane.filter((object) =>
         PLANE_LINE_TYPES.has(object.type),
-      );
-      if (!axisStillSelected && hasLineInSelection) choice = undefined;
+      ).length;
+      const mixedWithNonLines = lineCount > 0 && lineCount < selectedObjectsOnActivePlane.length;
+      if (!axisStillSelected && mixedWithNonLines) choice = undefined;
     } else if (choice?.startsWith('center:')) {
       const centerId = choice.slice('center:'.length);
       const centerStillSelected = selectedObjectIds.includes(centerId);
-      const hasPointInSelection = selectedObjectsOnActivePlane.some((object) =>
+      const pointCount = selectedObjectsOnActivePlane.filter((object) =>
         POINT_LIKE_TYPES.has(object.type),
-      );
-      if (!centerStillSelected && hasPointInSelection) choice = undefined;
+      ).length;
+      const mixedWithNonPoints =
+        pointCount > 0 && pointCount < selectedObjectsOnActivePlane.length;
+      if (!centerStillSelected && mixedWithNonPoints) choice = undefined;
     }
     const outcome = executeProgram(recipe.source, document, activePlaneId, {
       selection: selectedObjectIds,

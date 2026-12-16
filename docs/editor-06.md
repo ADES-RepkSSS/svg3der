@@ -255,8 +255,12 @@ The recipe is cleared when a project is opened; it is in-memory and naturally re
 - **Circle/rectangle side choices** (`left`/`right`) are always carried over as the relative side of the new A→B. This is deterministic, but note that the displayed direction name depends on the new A/B order: reversing new A and B swaps the actual above/below (or left/right) result. If the last command text already contained an explicit `left`/`right`, that text is replayed and the same relative side is used.
 - **Mirror axis / central-symmetry centre / rotation centre**:
   1. If the remembered role object is still selected, R reuses it.
-  2. Otherwise, if the current selection contains a candidate for that role (a line-like object for a mirror axis, a point-like object for a centre), R lets the current selection decide: the single candidate becomes the role, and multiple candidates open the usual chooser.
-  3. Otherwise (the current selection has no candidate for the role), R reuses the stored role object if it still exists. This makes “select only new source objects, press R” work with the previous centre/axis.
+  2. If it is not selected, and the current selection **mixes** role candidates with other objects (for a mirror axis: at least one line-like mixed with non-line objects; for a centre: at least one point-like mixed with non-point objects), R lets the current selection decide the new role: the single candidate becomes the role, and multiple candidates open the usual chooser.
+  3. Otherwise (the selection contains only role candidates, or no candidates at all), R reuses the stored role object if it still exists, and treats every selected object as a source. This is what makes “select only new source objects, press R” work even when the new sources are themselves points or lines:
+     - selecting only new point sources for a rotation/centre-symmetry repeat keeps the remembered centre;
+     - selecting only new line sources for a mirror repeat keeps the remembered axis;
+     - selecting only non-point sources for rotation or non-line sources for mirror also keeps the remembered role.
+  - To make R adopt a new centre/axis, include the new candidate together with a non-candidate source (for a centre: e.g. a new point plus a circle; for a mirror axis: e.g. a new line plus a circle or point), or run the command explicitly. A selection consisting solely of points (or solely of lines) is treated as sources, not as a new role choice.
 - If the repeated command needs a decision, the normal choice panel opens.
 - If the stored axis/centre object has been deleted and cannot be recovered, the command errors; the quick-command panel opens with the recalled command and the error.
 
@@ -273,7 +277,7 @@ R                           # circle 1.2 on the same relative side of newA→new
 # Single rotation + remembered centre
 select rotCenter, rotSource
 click 旋转一次              # rotate 90, remembered centre
-select another source only
+select another source only   # even if that source is a point
 R                           # rotate 90 around the remembered rotCentre
 
 # Explicit centre
@@ -304,6 +308,7 @@ R                           # rotate rotCenter 60
 - UI QA verifies:
   - after choosing a circle solution, adding two new points, selecting them and pressing R, a second circle is created with the same radius and relative side;
   - after `旋转一次`, selecting a different source only and pressing R, a second rotated copy is created around the remembered centre with angle 90°;
+  - after `旋转一次` of a guide, selecting only a new **point** source and pressing R, the new point is rotated around the remembered centre (the point is treated as a source, not as a new centre);
   - the repeat message is present in the log and the equation reflects the new source.
 
 ---
