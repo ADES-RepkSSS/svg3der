@@ -21,6 +21,8 @@ User-approved choices from this round:
 
 Repository: [ADES-RepkSSS/svg3der](https://github.com/ADES-RepkSSS/svg3der) · MIT · version 0.3.0.
 
+中文版本（AI 生成）：[editor-08.zh-CN.md](editor-08.zh-CN.md)。
+
 ---
 
 ## 1. Timeline UI and playback
@@ -232,7 +234,7 @@ Round-8 artifacts:
 - **Timeline commands and replay**: program/settings are journaled and saved; playback and camera are session controls. Self-contained plane copy scripts do not include the global program. Raw history with `timeline program` entries is replayable (encoded as a JSON string), but when moving a scene to another project apply/copy the timeline program separately.
 - **fx scope**: visible numeric/integer object params and expression-curve params are expression-capable; style fields, plane/group transforms, hidden internal params and drawing-tool numeric arguments are not. Numeric fx expressions do not reference other object params, only timeline variables, `time`, constants and math functions. Curve expressions retain their numeric-parameter environment (variables take precedence for same-named fields; local `t` wins).
 - **Literal wrapping**: an fx expression that is a plain number is stored as `(1.2)` to keep expression mode; this may appear in commands, copy scripts and the field after editing. It evaluates identically to `1.2`.
-- **Free point drag** overwrites expression-valued `x`/`y` with numeric literals; use fx expressions/timeline for animated positions. Group pivot computation for newly grouped expression-driven positions uses the raw/current geometry approximation; group transforms themselves are not expression-capable.
+- **Free point drag** overwrites expression-valued `x`/`y` with numeric literals; use fx expressions/timeline for animated positions. Group pivot computation for newly grouped expression-driven positions uses the raw object-parameter approximation and does **not** evaluate timeline expressions, so expression-valued coordinates/sizes may fall back to defaults (e.g. 0) in the pivot estimate; group static objects or adjust the pivot after grouping. Group transforms themselves are not expression-capable.
 - **Expression resolution and clamping**: numeric fx expressions are evaluated per object per frame and clamped/rounded per schema; integer params round. Non-finite results and unknown variables are evaluation errors for that object; the rest of the scene still renders. The program itself may report runtime non-finite variables in the timeline panel; those variables show `—`.
 - **Time state**: while playing, geometry updates every frame; the sidebar/time readout updates about every 50 ms. Time is not in undo history; changing duration clamps the playhead. Pausing syncs the displayed time to the exact playhead.
 - **Fullscreen camera**: only in fullscreen preview, not normal 3D/2D editing; it is a free-fly camera (rotate in place + translate), not an orbit-around-target camera like the 3D view/inset. There is no pointer lock. Click on the background no longer exits (use Esc/F11/退出全屏); dragging can point away from the model and R resets the initial pose. Re-entering fullscreen reinitializes from the current editor view, so a moved fly camera is not preserved across exits. There is no collision, ground constraint, roll control, or camera path/keyframe animation.
