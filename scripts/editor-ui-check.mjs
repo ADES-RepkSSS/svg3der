@@ -29,6 +29,12 @@ socket.addEventListener('message', (event) => {
     if (message.error) reject(new Error(message.error.message));
     else resolve(message.result);
   }
+  if (message.method === 'Page.javascriptDialogOpening') {
+    const id = nextId++;
+    socket.send(
+      JSON.stringify({ id, method: 'Page.handleJavaScriptDialog', params: { accept: true } }),
+    );
+  }
 });
 
 function send(method, params = {}) {
@@ -112,10 +118,43 @@ async function setScript(source) {
 }
 
 async function ensureConsoleOpen() {
-  const open = await evaluate(`Boolean(document.querySelector('.editor-console-input'))`);
-  if (open) return;
-  await clickButton('脚本', '.editor-top-actions');
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const inputOpen = await evaluate(`Boolean(document.querySelector('.editor-console-input'))`);
+    if (inputOpen) return;
+    const hasConsole = await evaluate(`Boolean(document.querySelector('.editor-console'))`);
+    if (!hasConsole) {
+      await clickButton('脚本', '.editor-top-actions');
+      await sleep(250);
+      continue;
+    }
+    await evaluate(`(() => {
+      const tab = [...document.querySelectorAll('.editor-console-tab')].find(
+        (candidate) => candidate.textContent?.includes('脚本')
+      );
+      if (tab) tab.click();
+    })()`);
+    await sleep(250);
+  }
+  throw new Error('Script console did not open.');
+}
+
+async function openCommandLog() {
+  const hasConsole = await evaluate(`Boolean(document.querySelector('.editor-console'))`);
+  if (!hasConsole) {
+    await clickButton('脚本', '.editor-top-actions');
+    await sleep(250);
+  }
+  await evaluate(`(() => {
+    const tab = [...document.querySelectorAll('.editor-console-tab')].find(
+      (candidate) => candidate.textContent?.includes('命令记录')
+    );
+    if (tab) tab.click();
+  })()`);
   await sleep(250);
+}
+
+async function readClipboard() {
+  return evaluate('window.svg3der.readClipboardText()');
 }
 
 async function runScript(source) {
@@ -148,6 +187,12 @@ async function readSections() {
   })()`);
 }
 
+async function readPointRows() {
+  return evaluate(`[...document.querySelectorAll('.editor-point-row')].map((row) =>
+    row.innerText.replace(/\\s+/g, ' ').trim()
+  )`);
+}
+
 async function readState() {
   return evaluate(`(() => ({
     editor: Boolean(document.querySelector('.editor-app')),
@@ -169,6 +214,21 @@ async function readState() {
     commandChoices: [...document.querySelectorAll('.editor-command-choice')].map((el) =>
       el.innerText.replace(/\\s+/g, ' ').trim()
     ),
+    consoleOpen: Boolean(document.querySelector('.editor-console')),
+    consoleTab:
+      document.querySelector('.editor-console-tab.is-active')?.textContent?.trim() ?? '',
+    commandLogEntries: [...document.querySelectorAll('.editor-commandlog-entry')].map((el) =>
+      el.innerText.replace(/\\s+/g, ' ').trim()
+    ),
+    commandLogText: document.querySelector('.editor-commandlog')?.innerText ?? '',
+    fullscreenPreview:
+      document.querySelector('.editor-app')?.classList.contains('is-fullscreen-preview') ?? false,
+    overlayVisible: Boolean(document.querySelector('.editor-fullscreen-overlay')),
+    topbarText: document.querySelector('.editor-topbar')?.innerText ?? '',
+    topbarVisible: (() => {
+      const bar = document.querySelector('.editor-topbar');
+      return bar ? getComputedStyle(bar).display !== 'none' : false;
+    })(),
     equation: document.querySelector('.editor-equation')?.innerText ?? '',
     hint: document.querySelector('.editor-view-hint')?.innerText ?? '',
     brandSub: document.querySelector('.editor-brand-sub')?.innerText ?? '',
@@ -384,6 +444,19 @@ async function pressKey(key, code, virtualKeyCode) {
   await sleep(450);
 }
 
+async function pressCombo(key, code, virtualKeyCode, modifiers = 2) {
+  const common = {
+    key,
+    code,
+    windowsVirtualKeyCode: virtualKeyCode,
+    nativeVirtualKeyCode: virtualKeyCode,
+    modifiers,
+  };
+  await send('Input.dispatchKeyEvent', { ...common, type: 'keyDown' });
+  await send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' });
+  await sleep(450);
+}
+
 async function addPalette(label) {
   const clicked = await evaluate(`(() => {
     const button = [...document.querySelectorAll('.editor-palette-button')].find(
@@ -583,11 +656,11 @@ if (!state.rightPanel.includes('组变换')) throw new Error('Group transform pa
 await screenshot('editor-v2-group.png');
 console.log('Ctrl multi-select + group OK');
 
-await clickButton('撤销', '.editor-top-file');
+await pressCombo('z', 'KeyZ', 90);
 await sleep(300);
 sections = await readSections();
 if (sections.groups.length !== 0) throw new Error('Undo did not remove the group.');
-await clickButton('重做', '.editor-top-file');
+await pressCombo('y', 'KeyY', 89);
 await sleep(300);
 sections = await readSections();
 if (sections.groups.length !== 1) throw new Error('Redo did not restore the group.');
@@ -724,7 +797,7 @@ const guideClicked = await evaluate(`(() => {
 if (!guideClicked) throw new Error('Guide toggle was not found.');
 await sleep(350);
 state = await readState();
-if (!state.rightPanel.includes('细蓝线')) {
+if (!state.rightPanel.includes('紫色辅助线')) {
   throw new Error('Guide toggle did not switch the style editor to guide mode.');
 }
 await screenshot('editor-v3-guide.png');
@@ -893,6 +966,14 @@ if (Math.abs(Number(pointX) + 2) > 0.08 || Math.abs(Number(pointY) - 1) > 0.08) 
   throw new Error(`Point drag ended at unexpected coordinates: ${pointX}, ${pointY}`);
 }
 if (state.appErrors.length > 0) throw new Error(`Point drag produced errors: ${state.appErrors.join('; ')}`);
+await openCommandLog();
+await sleep(350);
+state = await readState();
+if (!state.commandLogText.includes('拖动自由点') || !state.commandLogText.includes('set ui')) {
+  throw new Error(`Point drag was not recorded as a command: ${state.commandLogText}`);
+}
+await ensureConsoleOpen();
+await sleep(250);
 await screenshot('editor-v4-drag-dependency.png');
 await clickViewport(localToViewport(info, 1.7, -1.7));
 await sleep(300);
@@ -907,7 +988,7 @@ if (
     `Dependent circle did not re-tessellate after moving its source point: ${lineCountBeforeDrag} -> ${lineCountAfterDrag}`,
   );
 }
-await clickButton('撤销', '.editor-top-file');
+await pressCombo('z', 'KeyZ', 90);
 await sleep(500);
 state = await readState();
 const lineCountAfterUndo = parseLineCount(state.brandSub);
@@ -1235,8 +1316,82 @@ if (!state.consoleLog.includes('由交线 planeLine 和点 planePoint 创建新�
 if (!state.consoleLog.includes('中心为所选点')) {
   throw new Error('Point on the intersection line should become the plane centre exactly.');
 }
-if (!sections.objects.some((row) => row.text.includes('辅助线'))) {
-  throw new Error('The new plane should contain its intersection-line guide copy.');
+if (!sections.objects.some((row) => row.text.includes('交线'))) {
+  throw new Error('The new plane should contain its auto plane-intersection line.');
+}
+await clickListRow('对象', '交线');
+state = await readState();
+if (!state.rightPanel.includes('交线') || !state.rightPanel.includes('#ff4d4f')) {
+  throw new Error(`Auto intersection line should default to red: ${state.rightPanel}`);
+}
+const intersectionGuideClicked = await evaluate(`(() => {
+  const toggle = document.querySelector('.editor-right .editor-guide-toggle input[type=checkbox]');
+  if (!toggle) return false;
+  toggle.click();
+  return true;
+})()`);
+if (!intersectionGuideClicked) throw new Error('Intersection-line guide toggle was not found.');
+await sleep(500);
+state = await readState();
+if (!state.rightPanel.includes('紫色辅助线')) {
+  throw new Error(`Intersection line did not switch to the purple guide style: ${state.rightPanel}`);
+}
+await screenshot('editor-v7-intersection-guide.png');
+await evaluate(`(() => {
+  const toggle = document.querySelector('.editor-right .editor-guide-toggle input[type=checkbox]');
+  if (toggle) toggle.click();
+})()`);
+await sleep(500);
+state = await readState();
+if (!state.rightPanel.includes('#ff4d4f')) {
+  throw new Error(`Turning guide off did not restore the red intersection line: ${state.rightPanel}`);
+}
+const planeRenamed = await evaluate(`(() => {
+  const section = [...document.querySelectorAll('.editor-right .editor-panel-section')].find(
+    (candidate) => candidate.querySelector('.editor-section-head')?.textContent?.includes('当前平面')
+  );
+  const input = section?.querySelector('.editor-param input[type=text]');
+  if (!input) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(input, 'planeRenamed');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+})()`);
+if (!planeRenamed) throw new Error('Plane name input was not found.');
+await sleep(600);
+sections = await readSections();
+if (!sections.planes.some((row) => row.text.includes('planeRenamed'))) {
+  throw new Error(`Plane rename did not apply: ${JSON.stringify(sections.planes)}`);
+}
+state = await readState();
+if (!state.equation.includes('planeRenamed')) {
+  throw new Error(`Intersection equation did not follow the plane rename: ${state.equation}`);
+}
+const planeOriginEdited = await evaluate(`(() => {
+  const field = [...document.querySelectorAll('.editor-right .editor-plane-field')].find(
+    (candidate) => candidate.querySelector('span')?.textContent?.trim() === 'X'
+  );
+  const input = field?.querySelector('input');
+  if (!input) return false;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(input, '0.75');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+})()`);
+if (!planeOriginEdited) throw new Error('Plane X field was not found.');
+await sleep(600);
+const planeOriginValue = await evaluate(`(() => {
+  const field = [...document.querySelectorAll('.editor-right .editor-plane-field')].find(
+    (candidate) => candidate.querySelector('span')?.textContent?.trim() === 'X'
+  );
+  return field?.querySelector('input')?.value ?? null;
+})()`);
+if (planeOriginValue !== '0.75') {
+  throw new Error(`Plane origin edit did not persist: ${planeOriginValue}`);
+}
+state = await readState();
+if (state.appErrors.length > 0) {
+  throw new Error(`Plane transform edit produced errors: ${state.appErrors.join('; ')}`);
 }
 await screenshot('editor-v5-plane-from-line-point.png');
 console.log('plane from line + point UI OK');
@@ -1325,7 +1480,7 @@ const segmentGuideAfter = await evaluate(`(() => {
   const toggle = section?.querySelector('.editor-guide-toggle input[type=checkbox]');
   return { checked: toggle ? toggle.checked : null, text: section?.innerText ?? '' };
 })()`);
-if (segmentGuideAfter.checked !== true || !segmentGuideAfter.text.includes('细蓝线')) {
+if (segmentGuideAfter.checked !== true || !segmentGuideAfter.text.includes('紫色辅助线')) {
   throw new Error(`Segment guide toggling failed: ${JSON.stringify(segmentGuideAfter)}`);
 }
 await screenshot('editor-v5-mirror-segment-guide.png');
@@ -1465,7 +1620,261 @@ if (state.appErrors.length > 0) {
 await screenshot('editor-v6-rotational-symmetry.png');
 console.log('rotation once + R repeat + full rotational symmetry OK');
 
-// 16. Delete / Backspace removes the current selection.
+// 16. Copy/paste (same plane, cross-plane, whole plane), command journal,
+// command replay, New File and fullscreen preview.
+await reload();
+await waitForEngine();
+state = await readState();
+if (
+  state.topbarText.includes('打开') ||
+  state.topbarText.includes('保存') ||
+  state.topbarText.includes('撤销') ||
+  state.topbarText.includes('重做')
+) {
+  throw new Error(
+    `Open/save/undo buttons should be in the native menu, not the topbar: ${state.topbarText}`,
+  );
+}
+await runScript(
+  [
+    'add point name=cpA x=-1 y=0',
+    'add point name=cpB x=1 y=0',
+    'add guide name=cpAxis x1=0 y1=-1 x2=0 y2=1',
+    'add circle name=cpCircle cx=0 cy=0 radius=0.8',
+  ].join('\n'),
+);
+await sleep(500);
+await runScript('select cpA cpB\ncircle 1.2 left name=cpDep');
+await sleep(700);
+sections = await readSections();
+for (const expected of ['cpAxis', 'cpCircle', 'cpDep']) {
+  if (!sections.objects.some((row) => row.text.includes(expected))) {
+    throw new Error(`Copy setup did not create ${expected}: ${JSON.stringify(sections.objects)}`);
+  }
+}
+state = await readState();
+if (state.appErrors.length > 0) {
+  throw new Error(`Copy setup produced errors: ${state.appErrors.join('; ')}`);
+}
+await clickListRow('对象', 'cpDep');
+await evaluate('document.activeElement?.blur?.()');
+await pressCombo('c', 'KeyC', 67);
+await sleep(600);
+const selectionScript = await readClipboard();
+if (
+  !selectionScript.includes('object add type=geoCircle name=cpDep') ||
+  !selectionScript.includes('object add type=point name=cpA') ||
+  !selectionScript.includes('object add type=point name=cpB')
+) {
+  throw new Error(`Copy did not include dependencies in the clipboard script: ${selectionScript}`);
+}
+await pressCombo('v', 'KeyV', 86);
+await sleep(1000);
+sections = await readSections();
+await ensurePointsExpanded();
+const samePlanePointRows = await readPointRows();
+for (const expected of ['cpA_copy', 'cpB_copy']) {
+  if (!samePlanePointRows.some((row) => row.includes(expected))) {
+    throw new Error(`Same-plane paste did not create point ${expected}: ${JSON.stringify(samePlanePointRows)}`);
+  }
+}
+if (!sections.objects.some((row) => row.text.includes('cpDep_copy'))) {
+  throw new Error(`Same-plane paste did not create cpDep_copy: ${JSON.stringify(sections.objects)}`);
+}
+console.log('same-plane copy/paste + dependency closure OK');
+
+await runScript('plane add name=cpPlane');
+await sleep(800);
+await evaluate('document.activeElement?.blur?.()');
+await pressCombo('v', 'KeyV', 86);
+await sleep(1000);
+sections = await readSections();
+await ensurePointsExpanded();
+const crossPlanePointRows = await readPointRows();
+for (const expected of ['cpA', 'cpB']) {
+  if (!crossPlanePointRows.some((row) => row.includes(expected))) {
+    throw new Error(`Cross-plane paste did not create point ${expected}: ${JSON.stringify(crossPlanePointRows)}`);
+  }
+}
+if (!sections.objects.some((row) => row.text.includes('cpDep'))) {
+  throw new Error(`Cross-plane paste did not create cpDep: ${JSON.stringify(sections.objects)}`);
+}
+state = await readState();
+if (state.appErrors.length > 0) {
+  throw new Error(`Cross-plane paste produced errors: ${state.appErrors.join('; ')}`);
+}
+await screenshot('editor-v7-cross-plane-paste.png');
+console.log('cross-plane copy/paste OK');
+
+await clickListRow('平面', 'main');
+await sleep(400);
+await evaluate('document.activeElement?.blur?.()');
+await pressCombo('c', 'KeyC', 67, 10);
+await sleep(600);
+const planeContentScript = await readClipboard();
+if (!planeContentScript.includes('object add type=geoCircle name=cpDep')) {
+  throw new Error(`Whole-plane content copy did not build a command script: ${planeContentScript}`);
+}
+await runScript('plane add name=cpTarget');
+await sleep(800);
+await evaluate('document.activeElement?.blur?.()');
+await pressCombo('v', 'KeyV', 86, 10);
+await sleep(1200);
+sections = await readSections();
+await ensurePointsExpanded();
+const planePastePointRows = await readPointRows();
+for (const expected of ['cpA', 'cpB', 'cpA_copy']) {
+  if (!planePastePointRows.some((row) => row.includes(expected))) {
+    throw new Error(`Whole-plane content paste did not create point ${expected}: ${JSON.stringify(planePastePointRows)}`);
+  }
+}
+for (const expected of ['cpDep', 'cpCircle', 'cpDep_copy']) {
+  if (!sections.objects.some((row) => row.text.includes(expected))) {
+    throw new Error(`Whole-plane content paste did not create ${expected}: ${JSON.stringify(sections.objects)}`);
+  }
+}
+console.log('whole-plane content copy/paste OK');
+
+await clickListRow('平面', 'main');
+await sleep(400);
+await runScript('copyplane');
+await sleep(1300);
+sections = await readSections();
+const copiedPlaneRow = sections.planes.find((row) => row.active);
+if (!copiedPlaneRow || !copiedPlaneRow.text.includes('main_copy')) {
+  throw new Error(`Copying a plane as a new plane failed: ${JSON.stringify(sections.planes)}`);
+}
+if (!sections.objects.some((row) => row.text.includes('cpDep'))) {
+  throw new Error(`New copied plane is missing objects: ${JSON.stringify(sections.objects)}`);
+}
+if (!sections.objects.some((row) => row.text.includes('cpDep_copy'))) {
+  throw new Error(`New copied plane is missing copied objects: ${JSON.stringify(sections.objects)}`);
+}
+console.log('whole-plane copy as new plane OK');
+
+await openCommandLog();
+await sleep(500);
+state = await readState();
+if (!state.consoleTab.includes('命令记录')) {
+  throw new Error(`Command journal tab did not open: ${state.consoleTab}`);
+}
+if (state.commandLogEntries.length < 5) {
+  throw new Error(`Command journal is missing entries: ${JSON.stringify(state.commandLogEntries)}`);
+}
+if (!state.commandLogText.includes('circle 1.2 left name=cpDep')) {
+  throw new Error(`Command journal did not record the quick/script construction: ${state.commandLogText}`);
+}
+if (!state.commandLogText.includes('object add type=geoCircle name=cpDep')) {
+  throw new Error(`Command journal did not record the copy/paste replay commands: ${state.commandLogText}`);
+}
+await screenshot('editor-v7-command-journal.png');
+console.log('command journal OK');
+
+// Copy the current plane's self-contained replay script, then execute it in a
+// brand new plane.
+await clickListRow('平面', 'main');
+await sleep(400);
+await clickButton('复制本面命令', '.editor-console-actions');
+await sleep(500);
+const replayScript = await readClipboard();
+if (
+  !replayScript.includes('object add type=geoCircle name=cpDep') ||
+  !replayScript.includes('object add type=point name=cpA')
+) {
+  throw new Error(`Copy-plane replay script is incomplete: ${replayScript}`);
+}
+await runScript('plane add name=replayPlane');
+await sleep(800);
+await setScript(replayScript);
+await clickButton('运行（Ctrl+Enter）', '.editor-console-actions');
+await sleep(1600);
+sections = await readSections();
+await ensurePointsExpanded();
+const replayPointRows = await readPointRows();
+for (const expected of ['cpA', 'cpB', 'cpA_copy']) {
+  if (!replayPointRows.some((row) => row.includes(expected))) {
+    throw new Error(`Replaying commands in another plane did not create point ${expected}: ${JSON.stringify(replayPointRows)}`);
+  }
+}
+for (const expected of ['cpDep', 'cpCircle', 'cpDep_copy']) {
+  if (!sections.objects.some((row) => row.text.includes(expected))) {
+    throw new Error(`Replaying commands in another plane did not create ${expected}: ${JSON.stringify(sections.objects)}`);
+  }
+}
+state = await readState();
+if (state.appErrors.length > 0) {
+  throw new Error(`Command replay produced errors: ${state.appErrors.join('; ')}`);
+}
+await screenshot('editor-v7-replayed-plane.png');
+console.log('command replay in another plane OK');
+
+// New File via Ctrl+N (accept the unsaved-changes confirmation automatically).
+await evaluate('document.activeElement?.blur?.()');
+await pressCombo('n', 'KeyN', 78);
+await sleep(1100);
+state = await readState();
+sections = await readSections();
+if (sections.planes.length !== 1 || sections.objects.length !== 0) {
+  throw new Error(`New File did not reset the document: ${JSON.stringify(sections)}`);
+}
+if (state.consoleOpen) throw new Error('New File should close the console panel.');
+if (state.commandLogEntries.length !== 0) {
+  throw new Error(`New File should clear command history: ${JSON.stringify(state.commandLogEntries)}`);
+}
+if (!state.title.includes('未命名工程')) {
+  throw new Error(`New File title is unexpected: ${state.title}`);
+}
+console.log('New File OK');
+
+// Fullscreen 3D preview (F11): hides all editor chrome and shows the final
+// render without guides; Esc returns to the editor.
+await runScript(
+  [
+    'add circle name=fsCircle cx=0 cy=0 radius=1.2',
+    'add guide name=fsAxis x1=-1.5 y1=0 x2=1.5 y2=0',
+  ].join('\n'),
+);
+await sleep(500);
+await runScript('plane hinge fsAxis angle=60');
+await sleep(900);
+await evaluate('document.activeElement?.blur?.()');
+await pressKey('F11', 'F11', 122);
+await sleep(1500);
+state = await readState();
+if (!state.fullscreenPreview || !state.overlayVisible || state.topbarVisible) {
+  throw new Error(
+    `F11 did not enter fullscreen preview: ${JSON.stringify({
+      fullscreenPreview: state.fullscreenPreview,
+      overlayVisible: state.overlayVisible,
+      topbarVisible: state.topbarVisible,
+    })}`,
+  );
+}
+const fullscreenLayout = await evaluate(`(() => ({
+  left: getComputedStyle(document.querySelector('.editor-left')).display,
+  right: getComputedStyle(document.querySelector('.editor-right')).display,
+  canvasWidth: document.querySelector('.editor-canvas').clientWidth,
+  canvasHeight: document.querySelector('.editor-canvas').clientHeight,
+  viewportWidth: window.innerWidth,
+  viewportHeight: window.innerHeight,
+}))()`);
+if (
+  fullscreenLayout.left !== 'none' ||
+  fullscreenLayout.right !== 'none' ||
+  fullscreenLayout.canvasWidth < fullscreenLayout.viewportWidth - 4
+) {
+  throw new Error(`Fullscreen preview did not fill the window: ${JSON.stringify(fullscreenLayout)}`);
+}
+await screenshot('editor-v7-fullscreen-preview.png');
+await pressKey('Escape', 'Escape', 27);
+await sleep(1300);
+state = await readState();
+if (state.fullscreenPreview || state.overlayVisible || !state.topbarVisible) {
+  throw new Error('Escape did not exit fullscreen preview.');
+}
+console.log('fullscreen preview OK');
+
+// 17. Delete / Backspace removes the current selection.
 await reload();
 await waitForEngine();
 await runScript(
@@ -1485,7 +1894,7 @@ if (!sections.objects.some((row) => row.text.includes('delB'))) {
   throw new Error('Delete key removed an unrelated object.');
 }
 state = await readState();
-if (!state.consoleLog.includes('已删除 1 个选中对象')) {
+if (!state.consoleLog.includes('已删除 delA')) {
   throw new Error(`Delete console message missing: ${state.consoleLog}`);
 }
 await clickListRow('对象', 'delB');
@@ -1496,7 +1905,7 @@ if (sections.objects.some((row) => row.text.includes('delB'))) {
 }
 console.log('Delete/Backspace selection deletion OK');
 
-// 17. Native save bridge accepts an explicit path (the UI uses dialogs on first save).
+// 18. Native save bridge accepts an explicit path (the UI uses dialogs on first save).
 const savePath = path.join(artifactsDir, 'editor-save-test.json');
 const bridgeSaved = await evaluate(`window.svg3der.saveProject(
   JSON.stringify({ format: 'svg3der-project', version: 1, document: { planes: [] }, activePlaneId: 'x', mode: '2d' }),

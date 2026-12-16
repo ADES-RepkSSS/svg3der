@@ -1,6 +1,6 @@
 {
   "name": "svg3der",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "SVG3DER — a procedural, dynamic 3D magic-circle editor and renderer.",
   "license": "MIT",

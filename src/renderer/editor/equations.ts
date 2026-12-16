@@ -28,6 +28,18 @@ function referenceName(
     : reference;
 }
 
+/** Resolves a hidden plane-id reference (object params, not object names). */
+function planeReferenceName(
+  document: EditorDocument | undefined,
+  value: unknown,
+  fallback = '?',
+): string {
+  const reference = typeof value === 'string' ? value.trim() : '';
+  if (!reference) return fallback;
+  const plane = document?.planes.find((candidate) => candidate.id === reference);
+  return plane?.name ?? reference;
+}
+
 /** A compact, human-readable equation/closed-form description for any object. */
 export function objectEquation(
   object: EditorObject,
@@ -159,6 +171,11 @@ export function objectEquation(
     case 'connect': {
       const source = referenceName(document, p.source);
       return `${stringParam(object, 'mode', 'polygon')}(${source}, step=${format(numberParam(object, 'step', 2), 0)})`;
+    }
+    case 'planeIntersection': {
+      const a = planeReferenceName(document, p.planeA);
+      const b = planeReferenceName(document, p.planeB);
+      return `平面 ${a} ∩ 平面 ${b}`;
     }
     case 'geoLine': {
       const kind = stringParam(object, 'kind', '');

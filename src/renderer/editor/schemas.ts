@@ -485,6 +485,16 @@ export const OBJECT_SCHEMAS: Record<ObjectType, ObjectSchema> = {
       num('markerRadius', '标记半径', 0.02, { min: 0.005, max: 0.2, step: 0.005, slider: true }),
     ],
   },
+  planeIntersection: {
+    type: 'planeIntersection',
+    label: '交线',
+    group: 'derived',
+    description:
+      '两个相交平面的自动交线；随平面移动/旋转动态更新，默认红色，可单独选中、着色或切换为辅助线。',
+    // planeA / planeB are hidden plane-id references stored in object.params,
+    // not user-editable numeric parameters.
+    params: [],
+  },
 };
 
 export function getObjectSchema(type: ObjectType): ObjectSchema {
@@ -569,6 +579,15 @@ export function createObjectStyleForType(type: ObjectType): StrokeStyle {
       glow: 0,
       opacity: 0.62,
       guide: true,
+    };
+  }
+  if (type === 'planeIntersection') {
+    return {
+      color: '#ff4d4f',
+      width: 0.9,
+      glow: 0.25,
+      opacity: 0.95,
+      guide: false,
     };
   }
   return createObjectStyle();

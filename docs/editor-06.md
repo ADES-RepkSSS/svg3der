@@ -2,6 +2,8 @@
 
 Date: 2026-12-16
 
+> Historical note: following [docs/editor-07.md](editor-07.md), construction guides render purple instead of the blue described below, the auto-created hinge guide copies were replaced by automatic plane-intersection lines, and the in-app Open/Save/Undo/Redo buttons moved to the native application menu. The rest of this round's behaviour is unchanged.
+
 This round addresses four requests:
 
 1. The solution chooser no longer describes choices as “left/right” when that wording does not fit the geometry. Labels now follow the actual orientation of A→B (above/below, left/right, or a diagonal position).

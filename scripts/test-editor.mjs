@@ -45,6 +45,10 @@ try {
   const geometry = await server.ssrLoadModule('/src/renderer/core/geometry.ts');
   const planeOps = await server.ssrLoadModule('/src/renderer/editor/planeOps.ts');
   const planeFrame = await server.ssrLoadModule('/src/renderer/editor/planeFrame.ts');
+  const planeIntersections = await server.ssrLoadModule(
+    '/src/renderer/editor/planeIntersections.ts',
+  );
+  const commandScript = await server.ssrLoadModule('/src/renderer/editor/commandScript.ts');
   const projectModule = await server.ssrLoadModule('/src/renderer/editor/project.ts');
   const buffer = new geometry.GeometryBuffer();
   const initial = documentModule.createDefaultDocument();
@@ -1407,12 +1411,22 @@ try {
   assert.ok(Math.abs(defaultFrame.nx) < 1e-9);
   assert.ok(Math.abs(defaultFrame.ny + 1) < 1e-9);
   assert.ok(Math.abs(defaultFrame.nz) < 1e-9);
-  const defaultGuide = newPlaneDefault.objects.find((object) => object.type === 'guide');
-  assert.ok(defaultGuide);
-  assert.ok(Math.abs(Number(defaultGuide.params.x1) + 2.2) < 1e-9);
-  assert.ok(Math.abs(Number(defaultGuide.params.y1)) < 1e-9);
-  assert.ok(Math.abs(Number(defaultGuide.params.x2) - 2.2) < 1e-9);
-  assert.ok(Math.abs(Number(defaultGuide.params.y2)) < 1e-9);
+  // Hinge guide copies were replaced by auto plane-intersection objects,
+  // created in the app layer via syncPlaneIntersections.
+  assert.equal(
+    newPlaneDefault.objects.some((object) => object.type === 'guide'),
+    false,
+  );
+  const syncedDefault = planeIntersections.syncPlaneIntersections(fromDefaultOutcome.document);
+  const newPlaneSynced = syncedDefault.planes[1];
+  const defaultIntersection = newPlaneSynced.objects.find(
+    (object) => object.type === 'planeIntersection',
+  );
+  assert.ok(defaultIntersection);
+  assert.equal(defaultIntersection.params.planeA, 'plane-main');
+  assert.equal(defaultIntersection.params.planeB, newPlaneDefault.id);
+  assert.equal(defaultIntersection.style.color, '#ff4d4f');
+  assert.equal(defaultIntersection.style.guide, false);
 
   // Off-line point: center must be the foot, not the point itself.
   const fromOffOutcome = commands.executeProgram(
@@ -1614,6 +1628,297 @@ try {
     rotPlane.pointCoordsByObject.get(entry.objectId),
   );
   assert.ok(movedOrbit.some((coord) => Math.abs(coord[0]) < 1e-9 && Math.abs(coord[1] - 3) < 1e-9));
+
+  // Per-plane object names: duplicates across planes are allowed. `select`,
+  // `object add`, style commands and canonical copy scripts form a replayable
+  // command layer.
+  let replayDoc = documentModule.createDefaultDocument();
+  replayDoc = commands.executeProgram(
+    [
+      'point 0 0 name=replayA',
+      'point 2 0 name=replayB',
+      'add guide name=replayAxis x1=0 y1=0 x2=0 y2=2',
+    ].join('\n'),
+    replayDoc,
+    'plane-main',
+  ).document;
+  const replayA = documentModule.findObjectEverywhere(replayDoc, 'replayA').object;
+  const replayB = documentModule.findObjectEverywhere(replayDoc, 'replayB').object;
+  const replayCircleOutcome = commands.executeProgram(
+    'select replayA replayB\ncircle 1.2 left name=replayCircle',
+    replayDoc,
+    'plane-main',
+  );
+  assert.equal(replayCircleOutcome.error, undefined, replayCircleOutcome.error);
+  replayDoc = replayCircleOutcome.document;
+  const replayCircle = documentModule.findObjectEverywhere(replayDoc, 'replayCircle').object;
+  assert.equal(replayCircle.type, 'geoCircle');
+  assert.equal(documentModule.findObjectEverywhere(replayDoc, 'replayA').object.id, replayA.id);
+  assert.equal(documentModule.findObjectEverywhere(replayDoc, 'replayB').object.id, replayB.id);
+  const replayStyleOutcome = commands.executeProgram(
+    [
+      'style replayCircle color=#ff8800 glow=0.5 width=1.3 opacity=0.9 guide=false',
+      'segstyle replayCircle 0 color=#00ffff width=1.8',
+    ].join('\n'),
+    replayDoc,
+    'plane-main',
+  );
+  assert.equal(replayStyleOutcome.error, undefined, replayStyleOutcome.error);
+  replayDoc = replayStyleOutcome.document;
+
+  replayDoc = commands.executeProgram(
+    'plane add name=replayTarget',
+    replayDoc,
+    'plane-main',
+  ).document;
+  const replayTargetPlane = replayDoc.planes.find((plane) => plane.name === 'replayTarget');
+  assert.ok(replayTargetPlane);
+  const replayTargetId = replayTargetPlane.id;
+  // Same names in another plane are legal; resolution is plane-local.
+  const duplicateNames = commands.executeProgram(
+    ['point 0 0 name=replayA', 'point 1 0 name=replayB'].join('\n'),
+    replayDoc,
+    replayTargetId,
+  );
+  assert.equal(duplicateNames.error, undefined, duplicateNames.error);
+  replayDoc = duplicateNames.document;
+  assert.ok(documentModule.getPlane(replayDoc, 'plane-main').objects.some((o) => o.name === 'replayA'));
+  assert.ok(documentModule.getPlane(replayDoc, replayTargetId).objects.some((o) => o.name === 'replayA'));
+  // An explicit `add` with a duplicate name in the SAME plane must still fail.
+  const samePlaneName = commands.executeProgram(
+    'add point name=replayA',
+    replayDoc,
+    'plane-main',
+  );
+  assert.ok(samePlaneName.error && samePlaneName.error.includes('已存在'));
+
+  const objectAddOutcome = commands.executeProgram(
+    [
+      'select replayA replayB',
+      'object add type=geoCircle name=replayCopy a=@replayA b=@replayB mode=through2Radius radius=1.2 side=1',
+      'style replayCopy color=#00ff00 width=1.5 glow=0.4 opacity=0.8 guide=false',
+      'segstyle replayCopy 0 color=#ff00ff',
+      'clearseg replayCopy 0',
+    ].join('\n'),
+    replayDoc,
+    replayTargetId,
+  );
+  assert.equal(objectAddOutcome.error, undefined, objectAddOutcome.error);
+  replayDoc = objectAddOutcome.document;
+  const replayCopy = documentModule.findObjectEverywhere(replayDoc, 'replayCopy').object;
+  assert.equal(replayCopy.type, 'geoCircle');
+  assert.equal(replayCopy.style.color, '#00ff00');
+  assert.equal(replayCopy.style.width, 1.5);
+  assert.equal(replayCopy.params.radius, 1.2);
+  assert.equal(replayCopy.params.side, 1);
+  assert.deepEqual(replayCopy.strokeStyles, {});
+  const targetAInReplay = documentModule.getPlane(replayDoc, replayTargetId).objects.find(
+    (object) => object.name === 'replayA',
+  );
+  assert.equal(replayCopy.params.a, targetAInReplay.id);
+  // The source plane still has its own replayA/replayCircle.
+  assert.ok(documentModule.getPlane(replayDoc, 'plane-main').objects.some((o) => o.name === 'replayCircle'));
+
+  // Canonical copy of a dependency closure into an empty plane keeps names and
+  // remaps references to the copies.
+  replayDoc = commands.executeProgram(
+    'plane add name=replayPaste',
+    replayDoc,
+    'plane-main',
+  ).document;
+  const replayPastePlane = replayDoc.planes.find((plane) => plane.name === 'replayPaste');
+  const collected = commandScript.collectCopyBundle(replayDoc, 'plane-main', [replayCircle.id]);
+  assert.equal(collected.error, undefined, collected.error);
+  assert.equal(collected.bundle.objects.length, 3);
+  const serialized = commandScript.serializeCopyBundle(collected.bundle, {
+    targetObjectNames: commandScript.targetObjectNames(replayDoc, replayPastePlane.id),
+    targetGroupNames: commandScript.targetGroupNames(replayDoc, replayPastePlane.id),
+  });
+  assert.ok(serialized.commands.includes('object add type=geoCircle name=replayCircle'));
+  const pasteOutcome = commands.executeProgram(serialized.commands, replayDoc, replayPastePlane.id);
+  assert.equal(pasteOutcome.error, undefined, pasteOutcome.error);
+  replayDoc = pasteOutcome.document;
+  const pastedPlane = documentModule.getPlane(replayDoc, replayPastePlane.id);
+  assert.deepEqual(
+    pastedPlane.objects.map((object) => object.name).sort(),
+    ['replayA', 'replayB', 'replayCircle'],
+  );
+  const pastedCircle = pastedPlane.objects.find((object) => object.name === 'replayCircle');
+  const pastedA = pastedPlane.objects.find((object) => object.name === 'replayA');
+  assert.notEqual(pastedA.id, replayA.id);
+  assert.equal(pastedCircle.params.a, pastedA.id);
+  assert.equal(pastedCircle.style.color, '#ff8800');
+  assert.equal(pastedCircle.style.glow, 0.5);
+  assert.equal(pastedCircle.strokeStyles['0'].color, '#00ffff');
+  assert.equal(pastedCircle.strokeStyles['0'].width, 1.8);
+  const replayEval = evaluator.evaluateEditorDocument(buffer, replayDoc, {
+    mode: '3d',
+    activePlaneId: replayPastePlane.id,
+    selectedStrokes: [],
+  });
+  assert.equal(replayEval.errors.length, 0, replayEval.errors.join('\n'));
+  const pastedAnalytic = replayEval.planeData
+    .get(replayPastePlane.id)
+    .analyticByObject.get(pastedCircle.id)
+    .find((curve) => curve.kind === 'circle');
+  assert.ok(pastedAnalytic);
+  assert.ok(Math.abs(pastedAnalytic.radius - 1.2) < 1e-9);
+
+  // Same-plane paste renames the copied closure and remaps references.
+  const samePlaneSerialized = commandScript.serializeCopyBundle(collected.bundle, {
+    targetObjectNames: commandScript.targetObjectNames(replayDoc, 'plane-main'),
+    targetGroupNames: commandScript.targetGroupNames(replayDoc, 'plane-main'),
+  });
+  assert.ok(samePlaneSerialized.commands.includes('name=replayCircle_copy'));
+  assert.ok(samePlaneSerialized.commands.includes('@replayA_copy'));
+  const samePasteOutcome = commands.executeProgram(
+    samePlaneSerialized.commands,
+    replayDoc,
+    'plane-main',
+  );
+  assert.equal(samePasteOutcome.error, undefined, samePasteOutcome.error);
+  replayDoc = samePasteOutcome.document;
+  const mainPlaneAfterPaste = documentModule.getPlane(replayDoc, 'plane-main');
+  const copiedCircle = mainPlaneAfterPaste.objects.find((object) => object.name === 'replayCircle_copy');
+  const copiedA = mainPlaneAfterPaste.objects.find((object) => object.name === 'replayA_copy');
+  assert.ok(copiedCircle && copiedA);
+  assert.equal(copiedCircle.params.a, copiedA.id);
+  assert.notEqual(copiedA.id, replayA.id);
+
+  // Copying an entire plane as a new plane (including its transform and all
+  // objects) is a self-contained command script.
+  const wholePlaneCopy = commandScript.buildNewPlaneCopyScript(replayDoc, 'plane-main');
+  assert.ok(wholePlaneCopy.commands.startsWith('plane add name='));
+  assert.ok(wholePlaneCopy.commands.includes('object add type=geoCircle name=replayCircle'));
+  const wholeCopyOutcome = commands.executeProgram(
+    wholePlaneCopy.commands,
+    replayDoc,
+    'plane-main',
+  );
+  assert.equal(wholeCopyOutcome.error, undefined, wholeCopyOutcome.error);
+  replayDoc = wholeCopyOutcome.document;
+  const newCopiedPlane = replayDoc.planes.find((plane) => plane.id === wholeCopyOutcome.activePlaneId);
+  assert.ok(newCopiedPlane);
+  assert.notEqual(newCopiedPlane.id, 'plane-main');
+  assert.ok(newCopiedPlane.objects.some((object) => object.name === 'replayCircle_copy'));
+
+  // Copying a group member brings the whole group and its transform along.
+  let groupCopyDoc = documentModule.createDefaultDocument();
+  groupCopyDoc = commands.executeProgram(
+    [
+      'add point name=grpA x=-1 y=0',
+      'add point name=grpB x=1 y=0',
+      'group add grpA grpB name=grpPair',
+      'group set grpPair offsetX=0.5 offsetY=-0.25 rotationDeg=30 scale=1.4',
+    ].join('\n'),
+    groupCopyDoc,
+    'plane-main',
+  ).document;
+  groupCopyDoc = commands.executeProgram('plane add name=grpTarget', groupCopyDoc, 'plane-main').document;
+  const grpTargetPlane = groupCopyDoc.planes.find((plane) => plane.name === 'grpTarget');
+  const grpA = documentModule.findObjectEverywhere(groupCopyDoc, 'grpA').object;
+  const grpBundle = commandScript.collectCopyBundle(groupCopyDoc, 'plane-main', [grpA.id]);
+  assert.equal(grpBundle.error, undefined, grpBundle.error);
+  assert.equal(grpBundle.bundle.objects.length, 2);
+  assert.equal(grpBundle.bundle.groups.length, 1);
+  const grpSerialized = commandScript.serializeCopyBundle(grpBundle.bundle, {
+    targetObjectNames: commandScript.targetObjectNames(groupCopyDoc, grpTargetPlane.id),
+    targetGroupNames: commandScript.targetGroupNames(groupCopyDoc, grpTargetPlane.id),
+  });
+  assert.ok(grpSerialized.commands.includes('group add grpA grpB name=grpPair'));
+  assert.ok(grpSerialized.commands.includes('rotationDeg=30'));
+  const grpPaste = commands.executeProgram(grpSerialized.commands, groupCopyDoc, grpTargetPlane.id);
+  assert.equal(grpPaste.error, undefined, grpPaste.error);
+  groupCopyDoc = grpPaste.document;
+  const grpTarget = documentModule.getPlane(groupCopyDoc, grpTargetPlane.id);
+  assert.equal(grpTarget.groups.length, 1);
+  const grpTargetGroup = grpTarget.groups[0];
+  assert.equal(grpTargetGroup.objectIds.length, 2);
+  assert.equal(grpTargetGroup.offsetX, 0.5);
+  assert.equal(grpTargetGroup.offsetY, -0.25);
+  assert.equal(grpTargetGroup.rotationDeg, 30);
+  assert.equal(grpTargetGroup.scale, 1.4);
+  assert.ok(grpTarget.objects.some((object) => object.name === 'grpA'));
+  assert.ok(grpTarget.objects.some((object) => object.name === 'grpB'));
+
+  // Plane intersections: all intersecting pairs get one red, non-guide line
+  // object; guide lines are hidden from preview; parallel/coincident pairs do
+  // not get lines.
+  let intersectionDoc = documentModule.createDefaultDocument();
+  intersectionDoc = commands.executeProgram(
+    ['plane add name=intP2 yaw=60', 'plane add name=intP3 tilt=60'].join('\n'),
+    intersectionDoc,
+    'plane-main',
+  ).document;
+  intersectionDoc = planeIntersections.syncPlaneIntersections(intersectionDoc);
+  const intersectionObjects = intersectionDoc.planes.flatMap((plane) =>
+    plane.objects.filter((object) => object.type === 'planeIntersection'),
+  );
+  assert.equal(intersectionObjects.length, 3);
+  for (const line of intersectionObjects) {
+    assert.equal(line.style.color, '#ff4d4f');
+    assert.equal(line.style.guide, false);
+  }
+  const guideLine = intersectionObjects[0];
+  const guideOwner = intersectionDoc.planes.find((plane) =>
+    plane.objects.some((object) => object.id === guideLine.id),
+  );
+  let guideDoc = documentModule.setObjectStyle(
+    intersectionDoc,
+    guideOwner.id,
+    guideLine.id,
+    { guide: true },
+  );
+  const guideEval = evaluator.evaluateEditorDocument(buffer, guideDoc, {
+    mode: '3d',
+    activePlaneId: 'plane-main',
+    selectedStrokes: [],
+    includeGuides: true,
+  });
+  assert.equal(guideEval.errors.length, 0, guideEval.errors.join('\n'));
+  const visibleIntersectionPicks = guideEval.pickSegments.filter((segment) =>
+    intersectionObjects.some((line) => line.id === segment.objectId),
+  );
+  assert.equal(visibleIntersectionPicks.length, 3);
+  const previewEval = evaluator.evaluateEditorDocument(buffer, guideDoc, {
+    mode: '3d',
+    activePlaneId: 'plane-main',
+    selectedStrokes: [],
+    includeGuides: false,
+  });
+  assert.equal(previewEval.errors.length, 0, previewEval.errors.join('\n'));
+  const previewPicks = previewEval.pickSegments.filter((segment) =>
+    intersectionObjects.some((line) => line.id === segment.objectId),
+  );
+  assert.equal(previewPicks.length, 2);
+  assert.equal(previewPicks.some((segment) => segment.objectId === guideLine.id), false);
+
+  let parallelDoc = documentModule.createDefaultDocument();
+  parallelDoc = commands.executeProgram(
+    ['plane add name=parA x=0 y=0 z=2', 'plane add name=parB x=0 y=0 z=-2'].join('\n'),
+    parallelDoc,
+    'plane-main',
+  ).document;
+  parallelDoc = planeIntersections.syncPlaneIntersections(parallelDoc);
+  assert.equal(
+    parallelDoc.planes.flatMap((plane) =>
+      plane.objects.filter((object) => object.type === 'planeIntersection'),
+    ).length,
+    0,
+  );
+  let coincidentDoc = documentModule.createDefaultDocument();
+  coincidentDoc = commands.executeProgram(
+    'plane add name=coinA',
+    coincidentDoc,
+    'plane-main',
+  ).document;
+  coincidentDoc = planeIntersections.syncPlaneIntersections(coincidentDoc);
+  assert.equal(
+    coincidentDoc.planes.flatMap((plane) =>
+      plane.objects.filter((object) => object.type === 'planeIntersection'),
+    ).length,
+    0,
+  );
 
   console.log(
     `Editor smoke OK: ${result.lineSegments} lines, ${result.pickSegments.length} pick segments, ${hinged.document.planes.length} planes, ${doc.planes[0].groups.length} group.`,

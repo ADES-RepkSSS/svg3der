@@ -54,8 +54,21 @@ function allNames(document: EditorDocument): Set<string> {
   return names;
 }
 
-export function uniqueObjectName(document: EditorDocument, base: string): string {
-  const names = allNames(document);
+function objectNamesInPlane(plane: EditorPlane | undefined): Set<string> {
+  return new Set((plane?.objects ?? []).map((object) => object.name));
+}
+
+/**
+ * Object names are unique inside a plane but may repeat in other planes.
+ * Passing a planeId scopes the uniqueness check (the normal path); omitting it
+ * keeps the historical document-wide check for callers outside a plane context.
+ */
+export function uniqueObjectName(
+  document: EditorDocument,
+  base: string,
+  planeId?: string,
+): string {
+  const names = planeId ? objectNamesInPlane(getPlane(document, planeId)) : allNames(document);
   if (!names.has(base)) return base;
   let suffix = 2;
   while (names.has(`${base}${suffix}`)) suffix += 1;
@@ -132,9 +145,10 @@ export function addPrimitiveObject(
 ): EditorDocument {
   const plane = getPlane(document, planeId);
   if (!plane) return document;
+  const names = objectNamesInPlane(plane);
   const object = makeObject(
     newId('obj'),
-    name && !allNames(document).has(name) ? name : uniqueObjectName(document, type),
+    name && !names.has(name) ? name : uniqueObjectName(document, type, planeId),
     type,
     {},
   );
@@ -158,8 +172,9 @@ export function addConstructedObject(
 ): EditorDocument {
   const plane = getPlane(document, planeId);
   if (!plane) return document;
+  const names = objectNamesInPlane(plane);
   const finalName =
-    name && !allNames(document).has(name) ? name : uniqueObjectName(document, type);
+    name && !names.has(name) ? name : uniqueObjectName(document, type, planeId);
   const object = makeObject(newId('obj'), finalName, type, params);
   return replacePlane(document, planeId, (target) => ({
     ...target,
@@ -205,7 +220,7 @@ export function syncCornerPoints(
     const base = `${source.name}_v${index + 1}`;
     const vertex = makeObject(
       newId('obj'),
-      uniqueObjectName(next, base),
+      uniqueObjectName(next, base, planeId),
       'vertexPoint',
       { source: sourceId, index, markerRadius: 0.02 },
     );
@@ -226,11 +241,12 @@ export function addIntersectionObject(
 ): EditorDocument {
   const plane = getPlane(document, planeId);
   if (!plane) return document;
+  const names = objectNamesInPlane(plane);
   const object = makeObject(
     newId('obj'),
-    name && !allNames(document).has(name)
+    name && !names.has(name)
       ? name
-      : uniqueObjectName(document, 'intersections'),
+      : uniqueObjectName(document, 'intersections', planeId),
     'intersections',
     { a: sourceA, b: sourceB, markerRadius: 0.02 },
   );
@@ -250,9 +266,10 @@ export function addConnectObject(
 ): EditorDocument {
   const plane = getPlane(document, planeId);
   if (!plane) return document;
+  const names = objectNamesInPlane(plane);
   const object = makeObject(
     newId('obj'),
-    name && !allNames(document).has(name) ? name : uniqueObjectName(document, 'connect'),
+    name && !names.has(name) ? name : uniqueObjectName(document, 'connect', planeId),
     'connect',
     { source, mode, step },
   );
@@ -273,11 +290,12 @@ export function addIntersectionPointObject(
 ): EditorDocument {
   const plane = getPlane(document, planeId);
   if (!plane) return document;
+  const names = objectNamesInPlane(plane);
   const object = makeObject(
     newId('obj'),
-    name && !allNames(document).has(name)
+    name && !names.has(name)
       ? name
-      : uniqueObjectName(document, 'intersection'),
+      : uniqueObjectName(document, 'intersection', planeId),
     'intersectionPoint',
     { a: sourceA, b: sourceB, anchorX, anchorY, markerRadius: 0.02 },
   );
@@ -297,11 +315,12 @@ export function addCurvePointObject(
 ): EditorDocument {
   const plane = getPlane(document, planeId);
   if (!plane) return document;
+  const names = objectNamesInPlane(plane);
   const object = makeObject(
     newId('obj'),
-    name && !allNames(document).has(name)
+    name && !names.has(name)
       ? name
-      : uniqueObjectName(document, 'curvePoint'),
+      : uniqueObjectName(document, 'curvePoint', planeId),
     'curvePoint',
     { source, strokeId, t, markerRadius: 0.02 },
   );
@@ -321,11 +340,12 @@ export function addPointChainObject(
 ): EditorDocument {
   const plane = getPlane(document, planeId);
   if (!plane) return document;
+  const names = objectNamesInPlane(plane);
   const object = makeObject(
     newId('obj'),
-    name && !allNames(document).has(name)
+    name && !names.has(name)
       ? name
-      : uniqueObjectName(document, 'chain'),
+      : uniqueObjectName(document, 'chain', planeId),
     'pointChain',
     { points: pointIds.join(','), mode, step },
   );
@@ -505,11 +525,12 @@ export function groupForObject(plane: EditorPlane, objectId: string): EditorGrou
   return plane.groups.find((group) => group.objectIds.includes(objectId));
 }
 
-export function uniqueGroupName(document: EditorDocument, base = 'group'): string {
-  const names = new Set<string>();
-  for (const plane of document.planes) {
-    for (const group of plane.groups) names.add(group.name);
-  }
+export function uniqueGroupName(
+  document: EditorDocument,
+  planeId: string,
+  base = 'group',
+): string {
+  const names = new Set(getPlane(document, planeId)?.groups.map((group) => group.name) ?? []);
   if (!names.has(base)) return base;
   let suffix = 2;
   while (names.has(`${base}${suffix}`)) suffix += 1;
@@ -580,7 +601,7 @@ export function addGroup(
   const groupName =
     name && !plane.groups.some((group) => group.name === name)
       ? name
-      : uniqueGroupName(document);
+      : uniqueGroupName(document, planeId);
   const group: EditorGroup = {
     id: newId('group'),
     name: groupName,

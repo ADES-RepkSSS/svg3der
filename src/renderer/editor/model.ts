@@ -39,7 +39,9 @@ export type ObjectType =
   | 'geoRotate'
   | 'geoRotatePoint'
   | 'geoRotationalSymmetry'
-  | 'geoRotationalSymmetryPoint';
+  | 'geoRotationalSymmetryPoint'
+  /** Automatic intersection line of two planes; owned by the later plane. */
+  | 'planeIntersection';
 
 export interface StrokeStyle {
   /** #rrggbb; interpreted as an emission-like HDR color by the renderer. */
@@ -50,7 +52,7 @@ export interface StrokeStyle {
   /** 0..1; multiplied into the line/halo contribution. */
   opacity: number;
   /**
-   * Editing-only construction guide. Rendered as a fixed thin blue line in
+   * Editing-only construction guide. Rendered as a fixed thin purple line in
    * the editor; hidden from preview/final-render evaluation.
    */
   guide?: boolean;

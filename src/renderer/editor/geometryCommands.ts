@@ -9,6 +9,7 @@ import { intersectCurveObjects } from './analytic';
 import {
   addConstructedObject,
   addIntersectionPointObject,
+  findObject,
   findObjectEverywhere,
   getPlane,
   setObjectStyle,
@@ -74,6 +75,15 @@ const GEOMETRY_COMMANDS = new Set([
 const LEGACY_ASSIGNMENT_COMMANDS = new Set(['point', 'line', 'circle', 'polygon']);
 const MAX_ROTATION_COPIES = 72;
 
+/** True for command lines whose behaviour depends on the current selection. */
+export function isSelectionDrivenCommandLine(line: string): boolean {
+  const words = line.trim().split(/\s+/);
+  const first = words[0]?.toLowerCase();
+  if (!first) return false;
+  if (first === 'plane') return words[1]?.toLowerCase() === 'from';
+  return GEOMETRY_COMMANDS.has(first);
+}
+
 interface ParsedCommand {
   tokens: string[];
   name?: string;
@@ -137,9 +147,10 @@ function resolveSelection(
 
 function ensureNameAvailable(
   document: EditorDocument,
+  planeId: string,
   name: string | undefined,
 ): string | undefined {
-  if (name && findObjectEverywhere(document, name)) {
+  if (name && findObject(document, planeId, name)) {
     return `对象名 "${name}" 已存在。`;
   }
   return undefined;
@@ -158,9 +169,9 @@ function addOne(
   createdEntry?: CommandCreatedObject;
   error?: string;
 } {
-  const nameError = ensureNameAvailable(document, requestedName);
+  const nameError = ensureNameAvailable(document, planeId, requestedName);
   if (nameError) return { document, error: nameError };
-  const finalName = requestedName ?? uniqueObjectName(document, baseName);
+  const finalName = requestedName ?? uniqueObjectName(document, baseName, planeId);
   let next = addConstructedObject(document, planeId, type, finalName, params);
   const created = getPlane(next, planeId)?.objects.find(
     (object) => object.name === finalName,
@@ -1060,12 +1071,12 @@ export function tryRunGeometryCommand(
         '两条对象有多个交点时不能为所有交点指定同一个 name=；去掉 name= 会自动命名。',
       );
     }
-    const nameError = ensureNameAvailable(document, parsed.name);
+    const nameError = ensureNameAvailable(document, activePlaneId, parsed.name);
     if (nameError) return errorOutcome(document, activePlaneId, nameError);
     let next = document;
     const createdEntries: CommandCreatedObject[] = [];
     for (const point of points) {
-      const name = parsed.name ?? uniqueObjectName(next, 'intersection');
+      const name = parsed.name ?? uniqueObjectName(next, 'intersection', activePlaneId);
       next = addIntersectionPointObject(
         next,
         activePlaneId,

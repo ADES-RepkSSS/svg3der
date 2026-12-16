@@ -4,7 +4,7 @@ Date: 2026-12-16 (Asia/Shanghai)
 
 This round addresses the follow-up review: ambiguous constructions must ask the user instead of silently picking a side; plane creation needs a line+point workflow with a dihedral angle defaulting to perpendicular; mirroring must work with guides and points and expose individual segments; center symmetry is added; rectangle/ellipse get command support; and Delete/Backspace remove the selected objects.
 
-> Historical note: the chooser wording in this round used “left/right” for the two sides of A→B. Since [docs/editor-06.md](editor-06.md), the displayed labels follow the actual orientation of A→B (上方/下方, 左侧/右侧, or diagonal quadrants); `left`/`right` remain available as script keys relative to A→B. Rotational symmetry and the R repeat shortcut are also covered in editor-06.
+> Historical note: the chooser wording in this round used “left/right” for the two sides of A→B. Since [docs/editor-06.md](editor-06.md), the displayed labels follow the actual orientation of A→B (上方/下方, 左侧/右侧, or diagonal quadrants); `left`/`right` remain available as script keys relative to A→B. Rotational symmetry and the R repeat shortcut are also covered in editor-06. Since [docs/editor-07.md](editor-07.md), guides are purple, the hinge guide copies described in this round are replaced by automatic plane-intersection lines, and the in-app file/edit buttons moved to the native menu.
 
 ## 1. Ambiguous constructions now ask the user
 

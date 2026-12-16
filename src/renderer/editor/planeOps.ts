@@ -1,8 +1,6 @@
 import {
   addPlane,
-  addPrimitiveObject,
   getPlane,
-  updateObjectParam,
 } from './document';
 import { GeometryBuffer } from '../core/geometry';
 import { evaluateEditorDocument } from './evaluate';
@@ -111,8 +109,8 @@ function referenceEndpoints(object: EditorObject): {
 /**
  * Adds a plane by rotating the base plane about a local guide/line segment.
  * The new plane starts at the first endpoint of the reference segment to keep
- * the hinge line on both planes. A copy of the reference is added to the new
- * plane so the hinge remains visible.
+ * the hinge line on both planes. The automatic plane-intersection line is
+ * created by syncPlaneIntersections in the app layer.
  */
 export function addPlaneFromGuide(
   document: EditorDocument,
@@ -153,24 +151,6 @@ export function addPlaneFromGuide(
     rollDeg: euler.rollDeg,
   });
   const newPlane = next.planes[next.planes.length - 1];
-  const localB: [number, number] = [
-    (worldB[0] - worldA[0]) * right.x +
-      (worldB[1] - worldA[1]) * right.y +
-      (worldB[2] - worldA[2]) * right.z,
-    (worldB[0] - worldA[0]) * up.x +
-      (worldB[1] - worldA[1]) * up.y +
-      (worldB[2] - worldA[2]) * up.z,
-  ];
-
-  next = addPrimitiveObject(next, newPlane.id, 'guide');
-  const createdPlane = getPlane(next, newPlane.id);
-  const hingeCopy = createdPlane?.objects[createdPlane.objects.length - 1];
-  if (hingeCopy) {
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'x1', 0);
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'y1', 0);
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'x2', localB[0]);
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'y2', localB[1]);
-  }
   return { document: next, planeId: newPlane.id };
 }
 
@@ -189,7 +169,7 @@ export interface PlaneFromLinePointResult {
  * the perpendicular from the selected point to the intersection line.
  *
  * The new plane's local X axis points along the intersection line and its
- * origin is that foot; a construction guide marks the line through the origin.
+ * origin is that foot; the automatic plane-intersection line marks the hinge.
  */
 export function addPlaneFromLineAndPoint(
   document: EditorDocument,
@@ -270,17 +250,6 @@ export function addPlaneFromLineAndPoint(
   });
   const newPlane = next.planes[next.planes.length - 1];
 
-  // The new local X axis is the intersection line; mark it through the origin.
-  const halfExtent = 2.2;
-  next = addPrimitiveObject(next, newPlane.id, 'guide');
-  const createdPlane = getPlane(next, newPlane.id);
-  const hingeCopy = createdPlane?.objects[createdPlane.objects.length - 1];
-  if (hingeCopy) {
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'x1', -halfExtent);
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'y1', 0);
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'x2', halfExtent);
-    next = updateObjectParam(next, newPlane.id, hingeCopy.id, 'y2', 0);
-  }
   return {
     document: next,
     planeId: newPlane.id,

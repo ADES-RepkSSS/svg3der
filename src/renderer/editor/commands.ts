@@ -1,15 +1,16 @@
 import {
   addConnectObject,
+  addConstructedObject,
   addGroup,
   addIntersectionObject,
   addPlane,
   addPointChainObject,
   addPrimitiveObject,
+  clearStrokeStyle,
   deleteGroup,
   deleteObject,
   findGroup,
   findObject,
-  findObjectEverywhere,
   getPlane,
   groupForObject,
   removeGroup,
@@ -118,6 +119,7 @@ export const NON_ADDABLE_OBJECT_TYPES = new Set<ObjectType>([
   'geoRotatePoint',
   'geoRotationalSymmetry',
   'geoRotationalSymmetryPoint',
+  'planeIntersection',
 ]);
 
 export const COMMAND_HELP = [
@@ -144,11 +146,15 @@ export const COMMAND_HELP = [
   'intersect / intersection     先选中 2 条线/曲线可创建全部交点对象（每个交点可被后续构造引用）。',
   '自由图元：未选中对象时直接输入 ellipse / rectangle 等图形名可创建默认自由图元；选中点后 ellipse / rectangle 作为动态构造命令。其他自由图形名（arc / star / rose / spiral / lissajous / heart / wave / parametric / polar）仍可直接创建。',
   'add <type> [name=xxx] [参数=值]      旧式自由图元创建方式；参数使用 key=value，例如 add circle radius=1.4。',
+  'object add type=<类型> name=<名称> [参数=值|@引用]  显式创建任意类型对象（供回放/复制脚本使用）；@名字 表示引用当前平面对象，多个引用用逗号分隔。',
+  'select <对象1> <对象2> ...        在当前平面按名称/ID 设置后续命令的选择；select（无参数）清空选择，select all 全选。',
   'triangle / square / pentagon / hexagon 是带边数的多边形快捷命令。',
   'set <对象> 参数=值 ...              修改自由图元参数，例如 set starWeb radius=1.2。',
   'style <对象> [color=#ffffff] [width=0.8] [glow=0] [opacity=1] [guide=true|false]',
   'segstyle <对象> <strokeId> color=#ffaa00 glow=0.8 width=1.2 guide=true',
-  'guide=true 会把该线段变为细蓝色辅助线，并在 3D 预览/最终渲染中隐藏。',
+  'clearseg <对象> <strokeId>         清除该线段的单独样式覆盖。',
+  'guide=true 会把该线段变为紫色辅助线，并在 3D 预览/最终渲染中隐藏。',
+  'copy / copyall / paste / pasteall / copyplane  复制选区、复制整面内容、粘贴对象、粘贴整面内容、将整面复制为新平面；复制/粘贴会生成可直接回放的命令并写入命令记录。',
   'corners <多边形或矩形>           为旧对象补齐所有拐角点对象。',
   'del <对象>                           删除对象。',
   'Delete / Backspace                  删除当前选中的对象（文本输入框中不触发）。',
@@ -674,6 +680,114 @@ function runSingle(
     return { document, activePlaneId, messages, error: '用法：plane add|select|set|hinge|from ...' };
   }
 
+  if (command === 'object' || command === 'obj') {
+    if (tokens[1]?.toLowerCase() !== 'add') {
+      return {
+        document,
+        activePlaneId,
+        messages,
+        error: '用法：object add type=<类型> name=<名称> [参数=值|@引用] ...',
+      };
+    }
+    const parsed = parseAssignments(tokens, 2);
+    if (parsed.error) return { document, activePlaneId, messages, error: parsed.error };
+    const assignments = new Map(parsed.values);
+    const typeRaw = assignments.get('type');
+    const name = assignments.get('name');
+    if (!typeRaw) {
+      return { document, activePlaneId, messages, error: 'object add 需要 type=<类型>。' };
+    }
+    if (!(typeRaw in OBJECT_SCHEMAS)) {
+      return { document, activePlaneId, messages, error: `未知对象类型 "${typeRaw}"。` };
+    }
+    const type = typeRaw as ObjectType;
+    if (type === 'planeIntersection') {
+      return {
+        document,
+        activePlaneId,
+        messages,
+        error: '交线对象由平面自动维护，不能用 object add 直接创建。',
+      };
+    }
+    if (!name) {
+      return { document, activePlaneId, messages, error: 'object add 需要 name=<名称>。' };
+    }
+    if (findObject(document, activePlaneId, name)) {
+      return {
+        document,
+        activePlaneId,
+        messages,
+        error: `对象名 "${name}" 已存在。`,
+      };
+    }
+    const schema = getObjectSchema(type);
+    const definitions = new Map(schema.params.map((param) => [param.key, param]));
+    const singleRefKeys = new Set(['source', 'center', 'axis', 'a', 'b', 'c', 'segment']);
+    const listRefKeys = new Set(['points']);
+    const stringKeys = new Set(['mode', 'kind']);
+    const params: Record<string, number | string> = {};
+    const resolveReference = (raw: string, key: string): { id?: string; error?: string } => {
+      const reference = raw.startsWith('@') ? raw.slice(1) : raw;
+      const found = findObject(document, activePlaneId, reference.trim());
+      if (!found) {
+        return { error: `object add 的 ${key} 引用了不存在的对象 "${reference}"。` };
+      }
+      return { id: found.id };
+    };
+    for (const [key, raw] of parsed.values) {
+      if (key === 'type' || key === 'name') continue;
+      if (singleRefKeys.has(key)) {
+        const resolved = resolveReference(raw, key);
+        if (resolved.error) return { document, activePlaneId, messages, error: resolved.error };
+        params[key] = resolved.id!;
+        continue;
+      }
+      if (listRefKeys.has(key)) {
+        const references = (raw.startsWith('@') ? raw.slice(1) : raw)
+          .split(',')
+          .map((part) => part.trim())
+          .filter(Boolean);
+        if (references.length === 0) {
+          return { document, activePlaneId, messages, error: `object add 的 ${key} 缺少引用对象。` };
+        }
+        const ids: string[] = [];
+        for (const reference of references) {
+          const resolved = resolveReference(reference, key);
+          if (resolved.error) return { document, activePlaneId, messages, error: resolved.error };
+          ids.push(resolved.id!);
+        }
+        params[key] = ids.join(',');
+        continue;
+      }
+      const definition = definitions.get(key);
+      if (definition) {
+        const parsedValue = parseParamValue(definition, raw);
+        if (parsedValue.error) {
+          return { document, activePlaneId, messages, error: parsedValue.error };
+        }
+        params[key] = parsedValue.value!;
+        continue;
+      }
+      if (stringKeys.has(key)) {
+        params[key] = raw;
+        continue;
+      }
+      const numeric = Number(raw);
+      params[key] = raw.trim() !== '' && Number.isFinite(numeric) ? numeric : raw;
+    }
+    const next = addConstructedObject(document, activePlaneId, type, name, params);
+    const created = getPlane(next, activePlaneId)?.objects.find((object) => object.name === name);
+    if (!created) {
+      return { document: next, activePlaneId, messages, error: 'object add 创建对象失败。' };
+    }
+    return {
+      document: next,
+      activePlaneId,
+      messages: [`已创建 ${schema.label} ${name}。`],
+      createdObject: { planeId: activePlaneId, objectId: created.id, name },
+    };
+  }
+
   const geometryOutcome = tryRunGeometryCommand(
     tokens,
     document,
@@ -745,10 +859,10 @@ function runSingle(
     const assignments = new Map(parsed.values);
     const schema = getObjectSchema(type);
     const explicitName = assignments.get('name');
-    if (explicitName && findObjectEverywhere(document, explicitName)) {
+    if (explicitName && findObject(document, activePlaneId, explicitName)) {
       return { document, activePlaneId, messages, error: `对象名 "${explicitName}" 已存在。` };
     }
-    const finalName = explicitName ?? uniqueObjectName(document, type);
+    const finalName = explicitName ?? uniqueObjectName(document, type, activePlaneId);
     let next = addPrimitiveObject(document, activePlaneId, type, finalName);
     const created = objectByName(next, activePlaneId, finalName);
     if (!created) return { document, activePlaneId, messages, error: '创建对象失败。' };
@@ -819,11 +933,48 @@ function runSingle(
     };
   }
 
+  if (command === 'clearseg' || command === 'segclear') {
+    const objectRef = tokens[1];
+    if (!objectRef) {
+      return {
+        document,
+        activePlaneId,
+        messages,
+        error: '用法：clearseg <对象> <strokeId>',
+      };
+    }
+    const found = requireObject(document, activePlaneId, objectRef);
+    if (found.error) return { document, activePlaneId, messages, error: found.error };
+    const strokeId = Number(tokens[2]);
+    if (!Number.isInteger(strokeId) || strokeId < 0) {
+      return {
+        document,
+        activePlaneId,
+        messages,
+        error: 'strokeId 必须是非负整数。',
+      };
+    }
+    const next = clearStrokeStyle(document, activePlaneId, found.object!.id, strokeId);
+    return {
+      document: next,
+      activePlaneId,
+      messages: [`已清除 ${found.object!.name} 的 stroke ${strokeId} 样式覆盖。`],
+    };
+  }
+
   if (command === 'del' || command === 'delete') {
     const objectRef = tokens[1];
     if (!objectRef) return { document, activePlaneId, messages, error: '用法：del <对象>' };
     const found = requireObject(document, activePlaneId, objectRef);
     if (found.error) return { document, activePlaneId, messages, error: found.error };
+    if (found.object!.type === 'planeIntersection') {
+      return {
+        document,
+        activePlaneId,
+        messages,
+        error: '交线对象由平面自动维护，不能删除；可在右侧切换为辅助线或修改样式。',
+      };
+    }
     const next = deleteObject(document, activePlaneId, found.object!.id);
     return { document: next, activePlaneId, messages: [`已删除 ${found.object!.name}。`] };
   }
@@ -972,10 +1123,10 @@ function runSingle(
     if (parsed.error) return { document, activePlaneId, messages, error: parsed.error };
     const assignments = new Map(parsed.values);
     const explicitName = assignments.get('name');
-    if (explicitName && findObjectEverywhere(document, explicitName)) {
+    if (explicitName && findObject(document, activePlaneId, explicitName)) {
       return { document, activePlaneId, messages, error: `对象名 "${explicitName}" 已存在。` };
     }
-    const finalName = explicitName ?? uniqueObjectName(document, 'intersections');
+    const finalName = explicitName ?? uniqueObjectName(document, 'intersections', activePlaneId);
     let next = addIntersectionObject(document, activePlaneId, a.object!.id, b.object!.id, finalName);
     const created = objectByName(next, activePlaneId, finalName);
     if (!created) return { document: next, activePlaneId, messages, error: '创建交点对象失败。' };
@@ -1018,7 +1169,7 @@ function runSingle(
     if (parsed.error) return { document, activePlaneId, messages, error: parsed.error };
     const assignments = new Map(parsed.values);
     const explicitName = assignments.get('name');
-    if (explicitName && findObjectEverywhere(document, explicitName)) {
+    if (explicitName && findObject(document, activePlaneId, explicitName)) {
       return { document, activePlaneId, messages, error: `对象名 "${explicitName}" 已存在。` };
     }
     const mode = assignments.get('mode') ?? 'polygon';
@@ -1030,7 +1181,7 @@ function runSingle(
     if (stepValue.value! < 1 || stepValue.value! > 16) {
       return { document, activePlaneId, messages, error: 'step 必须在 1..16 之间。' };
     }
-    const finalName = explicitName ?? uniqueObjectName(document, 'connect');
+    const finalName = explicitName ?? uniqueObjectName(document, 'connect', activePlaneId);
     let next = addConnectObject(
       document,
       activePlaneId,
@@ -1099,7 +1250,7 @@ function runSingle(
     if (parsed.error) return { document, activePlaneId, messages, error: parsed.error };
     const assignments = new Map(parsed.values);
     const explicitName = assignments.get('name');
-    if (explicitName && findObjectEverywhere(document, explicitName)) {
+    if (explicitName && findObject(document, activePlaneId, explicitName)) {
       return { document, activePlaneId, messages, error: `对象名 "${explicitName}" 已存在。` };
     }
     const mode = assignments.get('mode') ?? 'polygon';
@@ -1109,7 +1260,7 @@ function runSingle(
     const stepValue = numberValue(assignments.get('step') ?? '2', 'step');
     if (stepValue.error) return { document, activePlaneId, messages, error: stepValue.error };
     const step = Math.max(1, Math.min(16, Math.round(stepValue.value!)));
-    const finalName = explicitName ?? uniqueObjectName(document, 'chain');
+    const finalName = explicitName ?? uniqueObjectName(document, 'chain', activePlaneId);
     const next = addPointChainObject(
       document,
       activePlaneId,
@@ -1147,6 +1298,7 @@ export function executeProgram(
   let createdObject: CommandCreatedObject | undefined;
   const createdObjects: CommandCreatedObject[] = [];
   let repeatChoice: string | undefined;
+  let activeSelection = context.selection ?? [];
   const lines = source.split(/\r?\n/);
   for (let lineNumber = 0; lineNumber < lines.length; lineNumber++) {
     const line = lines[lineNumber].trim();
@@ -1163,11 +1315,59 @@ export function executeProgram(
       };
     }
     if (tokenized.tokens.length === 0) continue;
+    const firstToken = tokenized.tokens[0]?.toLowerCase();
+    if (firstToken === 'select') {
+      const plane = getPlane(currentDocument, currentPlaneId);
+      if (!plane) {
+        return {
+          document: currentDocument,
+          activePlaneId: currentPlaneId,
+          messages,
+          createdObject,
+          createdObjects,
+          error: `第 ${lineNumber + 1} 行：当前平面不存在。`,
+        };
+      }
+      const references = tokenized.tokens.slice(1);
+      if (references.length === 0) {
+        activeSelection = [];
+        continue;
+      }
+      if (references.length === 1) {
+        const lower = references[0].toLowerCase();
+        if (lower === 'none' || lower === 'clear') {
+          activeSelection = [];
+          continue;
+        }
+        if (lower === 'all' && !findObject(currentDocument, currentPlaneId, references[0])) {
+          activeSelection = plane.objects.map((object) => object.id);
+          continue;
+        }
+      }
+      const ids: string[] = [];
+      for (const reference of references) {
+        const found = findObject(currentDocument, currentPlaneId, reference);
+        if (!found) {
+          return {
+            document: currentDocument,
+            activePlaneId: currentPlaneId,
+            messages,
+            createdObject,
+            createdObjects,
+            error: `第 ${lineNumber + 1} 行：当前平面上找不到对象 "${reference}"。`,
+          };
+        }
+        ids.push(found.id);
+      }
+      activeSelection = ids;
+      continue;
+    }
+    const previousPlaneId = currentPlaneId;
     const outcome = runSingle(
       tokenized.tokens,
       currentDocument,
       currentPlaneId,
-      context,
+      { ...context, selection: activeSelection },
     );
     messages.push(...outcome.messages);
     if (outcome.createdObjects && outcome.createdObjects.length > 0) {
@@ -1179,6 +1379,7 @@ export function executeProgram(
     }
     currentDocument = outcome.document;
     currentPlaneId = outcome.activePlaneId;
+    if (currentPlaneId !== previousPlaneId) activeSelection = [];
     repeatChoice = outcome.repeatChoice;
     if (outcome.choices && outcome.choices.length > 0) {
       return {

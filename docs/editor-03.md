@@ -2,6 +2,8 @@
 
 Date: 2026-12-16 (Asia/Shanghai)
 
+> Historical note: the guide colour described in this round (`#4f8fd6`, thin blue) was changed to purple (`#b26bff`) in [docs/editor-07.md](editor-07.md). All other guide behaviour (thin, no glow, hidden from preview) is unchanged.
+
 This round addresses the interaction costs reported in the editor review: command entry, point clutter, large point markers, double-click point construction, polygon corners, guide styling, intersection picking on point-chain lines, native-looking equations, and 3D preview interaction.
 
 ## Space quick command

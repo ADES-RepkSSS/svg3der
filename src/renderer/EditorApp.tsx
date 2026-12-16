@@ -4,28 +4,17 @@ import { createDefaultCameraView, getCameraFraming } from './core/camera';
 import type { CameraViewState, ViewMode } from './core/camera';
 import { GeometryBuffer } from './core/geometry';
 import {
-  addGroup,
   addCurvePointObject,
   addConstructedObject,
   addIntersectionPointObject,
-  addPlane,
-  addPointChainObject,
   addPrimitiveObject,
-  clearStrokeStyle,
   createDefaultDocument,
-  deleteGroup,
-  deleteObject,
   findObjectEverywhere,
   getPlane,
   groupForObject,
-  removeGroup,
-  setObjectStyle,
-  setPlaneField,
-  setPlaneOrigin,
-  setStrokeStyle,
-  syncCornerPoints,
+  uniqueGroupName,
   uniqueObjectName,
-  updateGroupField,
+  uniquePlaneName,
   updateObjectParam,
 } from './editor/document';
 import {
@@ -37,6 +26,22 @@ import { computeEditorCameraPose } from './editor/editorCamera';
 import { objectEquation } from './editor/equations';
 import { COMMAND_HELP, executeProgram } from './editor/commands';
 import type { CommandChoice, CommandOutcome } from './editor/commands';
+import {
+  buildNewPlaneCopyScript,
+  collectCopyBundle,
+  commandNumber,
+  commandQuoteToken,
+  commandQuoteValue,
+  serializeBundleWithSourceNames,
+  serializeCopyBundle,
+  serializeObjectsForLog,
+  targetGroupNames,
+  targetObjectNames,
+} from './editor/commandScript';
+import type { CopyBundle } from './editor/commandScript';
+import { isSelectionDrivenCommandLine } from './editor/geometryCommands';
+import { syncPlaneIntersections } from './editor/planeIntersections';
+import type { MenuAction } from '../shared/ipc';
 import { getCommandHintState } from './editor/quickCommands';
 import type {
   EditorDocument,
@@ -56,7 +61,6 @@ import {
   projectPoint,
 } from './editor/picking';
 import { getPlaneFrame, localPointToWorld } from './editor/planeFrame';
-import { addPlaneFromGuide, addPlaneFromLineAndPoint } from './editor/planeOps';
 import { editorLocalToScreen, editorScreenToLocal } from './editor/pointer';
 import { parseProject, serializeProject } from './editor/project';
 import {
@@ -175,6 +179,16 @@ interface RepeatRecipe {
   choice?: string;
 }
 
+interface CommandLogEntry {
+  id: string;
+  planeId: string;
+  planeName: string;
+  commands: string;
+  summary: string;
+  timestamp: number;
+  mergeKey?: string;
+}
+
 function inverseGroupPoint(
   group: EditorGroup,
   point: [number, number],
@@ -253,7 +267,7 @@ function StyleEditor({
           onChange={(event) => onChange({ guide: event.target.checked })}
         />
         <span className="editor-style-value">
-          {guide ? '细蓝线 · 预览/渲染隐藏' : '关闭'}
+          {guide ? '紫色辅助线 · 预览/渲染隐藏' : '关闭'}
         </span>
       </label>
       {!guide && (
@@ -443,6 +457,9 @@ export default function EditorApp() {
   const [previewReady, setPreviewReady] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [projectPath, setProjectPath] = useState<string | null>(null);
+  const [consoleTab, setConsoleTab] = useState<'script' | 'commands'>('script');
+  const [commandLog, setCommandLog] = useState<CommandLogEntry[]>([]);
+  const [fullscreenPreview, setFullscreenPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -472,14 +489,22 @@ export default function EditorApp() {
     mode,
     selectedStrokes,
     showPreview,
+    fullscreenPreview,
   });
   const viewResetKeyRef = useRef('');
   const consoleLogRef = useRef<HTMLDivElement | null>(null);
+  const commandLogRef = useRef<HTMLDivElement | null>(null);
   const quickCommandInputRef = useRef<HTMLInputElement | null>(null);
   const quickCommandOpenRef = useRef(false);
   const quickCommandTextRef = useRef('');
   const lastSpaceAtRef = useRef(0);
   const lastRepeatRef = useRef<RepeatRecipe | null>(null);
+  const objectClipboardRef = useRef<CopyBundle | null>(null);
+  const planeClipboardRef = useRef<CopyBundle | null>(null);
+  const commandLogCounterRef = useRef(0);
+  const menuActionRef = useRef<(action: MenuAction) => void>(() => {});
+  const fullscreenPreviewRef = useRef(false);
+  const fullscreenViewRef = useRef(createDefaultCameraView());
   const pointFlowRef = useRef<PointFlowAnchor | null>(null);
   const findPointerContextRef = useRef<
     (x: number, y: number, width: number, height: number, tolerance?: number) => PointerContext | null
@@ -509,6 +534,14 @@ export default function EditorApp() {
     recenter: () => void;
     deleteSelection: () => void;
     repeatLast: () => void;
+    newProject: () => void;
+    copySelection: () => void;
+    pasteObjects: () => void;
+    copyPlaneContent: () => void;
+    pastePlaneContent: () => void;
+    copyPlaneAsNew: () => void;
+    toggleFullscreenPreview: () => void;
+    exitFullscreenPreview: () => void;
   }>({
     undo: () => {},
     redo: () => {},
@@ -519,14 +552,23 @@ export default function EditorApp() {
     recenter: () => {},
     deleteSelection: () => {},
     repeatLast: () => {},
+    newProject: () => {},
+    copySelection: () => {},
+    pasteObjects: () => {},
+    copyPlaneContent: () => {},
+    pastePlaneContent: () => {},
+    copyPlaneAsNew: () => {},
+    toggleFullscreenPreview: () => {},
+    exitFullscreenPreview: () => {},
   });
 
   const setDocument = (
     updater: EditorDocument | ((previous: EditorDocument) => EditorDocument),
   ): void => {
     setHistory((previous) => {
-      const next =
+      const requested =
         typeof updater === 'function' ? updater(previous.present) : updater;
+      const next = requested === previous.present ? requested : syncPlaneIntersections(requested);
       if (next === previous.present) return previous;
       return {
         past: [...previous.past.slice(-99), previous.present],
@@ -548,17 +590,232 @@ export default function EditorApp() {
     setConsoleLines((previous) => [...previous, ...lines].slice(-200));
   };
 
+  const recordCommandEntry = (
+    commands: string,
+    options: {
+      planeId?: string;
+      planeName?: string;
+      summary?: string;
+      mergeKey?: string;
+    } = {},
+  ): void => {
+    const text = commands.trim();
+    if (!text) return;
+    const planeId = options.planeId ?? activePlaneId;
+    const planeName =
+      options.planeName ??
+      document.planes.find((plane) => plane.id === planeId)?.name ??
+      planeId;
+    const timestamp = Date.now();
+    setCommandLog((previous) => {
+      const last = previous[previous.length - 1];
+      if (
+        options.mergeKey &&
+        last &&
+        last.mergeKey === options.mergeKey &&
+        last.planeId === planeId
+      ) {
+        return [
+          ...previous.slice(0, -1),
+          {
+            ...last,
+            planeName,
+            commands: text,
+            summary: options.summary ?? last.summary,
+            timestamp,
+          },
+        ];
+      }
+      const entry: CommandLogEntry = {
+        id: `cmdlog_${timestamp.toString(36)}_${commandLogCounterRef.current}`,
+        planeId,
+        planeName,
+        commands: text,
+        summary: options.summary ?? '',
+        timestamp,
+        mergeKey: options.mergeKey,
+      };
+      commandLogCounterRef.current += 1;
+      return [...previous, entry].slice(-600);
+    });
+  };
+
+  const formatStyleCommand = (name: string, style: StrokeStyle): string =>
+    `style ${commandQuoteToken(name)} color=${style.color} width=${commandNumber(
+      style.width,
+    )} glow=${commandNumber(style.glow)} opacity=${commandNumber(
+      style.opacity,
+    )} guide=${style.guide === true ? 'true' : 'false'}`;
+
+  const formatSegmentStyleCommand = (
+    name: string,
+    strokeId: number,
+    override: Partial<StrokeStyle>,
+  ): string => {
+    const fields: string[] = [];
+    if (override.color !== undefined) fields.push(`color=${override.color}`);
+    if (override.width !== undefined) fields.push(`width=${commandNumber(override.width)}`);
+    if (override.glow !== undefined) fields.push(`glow=${commandNumber(override.glow)}`);
+    if (override.opacity !== undefined) {
+      fields.push(`opacity=${commandNumber(override.opacity)}`);
+    }
+    if (override.guide !== undefined) fields.push(`guide=${override.guide ? 'true' : 'false'}`);
+    return fields.length > 0
+      ? `segstyle ${commandQuoteToken(name)} ${strokeId} ${fields.join(' ')}`
+      : `clearseg ${commandQuoteToken(name)} ${strokeId}`;
+  };
+
+  const formatParamAssignment = (key: string, value: number | string): string =>
+    typeof value === 'number' ? `${key}=${commandNumber(value)}` : `${key}=${commandQuoteValue(value)}`;
+
+  const formatPlaneSetCommand = (plane: {
+    name: string;
+    origin: [number, number, number];
+    yawDeg: number;
+    tiltDeg: number;
+    rollDeg: number;
+  }): string =>
+    `plane set name=${commandQuoteValue(plane.name)} x=${commandNumber(
+      plane.origin[0],
+    )} y=${commandNumber(plane.origin[1])} z=${commandNumber(
+      plane.origin[2],
+    )} yaw=${commandNumber(plane.yawDeg)} tilt=${commandNumber(
+      plane.tiltDeg,
+    )} roll=${commandNumber(plane.rollDeg)}`;
+
+  const formatGroupSetCommand = (group: EditorGroup): string =>
+    `group set ${commandQuoteToken(group.name)} pivotX=${commandNumber(
+      group.pivotX,
+    )} pivotY=${commandNumber(group.pivotY)} offsetX=${commandNumber(
+      group.offsetX,
+    )} offsetY=${commandNumber(group.offsetY)} rotationDeg=${commandNumber(
+      group.rotationDeg,
+    )} scale=${commandNumber(group.scale)}`;
+
+  const selectionPrefix = (selectionIds: string[], planeId: string): string => {
+    const plane = getPlane(document, planeId);
+    if (!plane) return '';
+    const names = selectionIds
+      .map((id) => plane.objects.find((object) => object.id === id)?.name)
+      .filter((name): name is string => Boolean(name));
+    if (names.length === 0) return '';
+    return `select ${names.map(commandQuoteToken).join(' ')}`;
+  };
+
+  const resolveLoggedCommand = (
+    source: string,
+    choice: string | undefined,
+    planeId: string,
+  ): string => {
+    let resolved = source.trim();
+    if (!choice) return resolved;
+    if (choice === 'left' || choice === 'right') {
+      if (!/(^|\s)(left|right)(\s|$)/.test(resolved)) {
+        resolved = `${resolved} ${choice}`;
+      }
+      return resolved;
+    }
+    if (choice.startsWith('center:') || choice.startsWith('axis:')) {
+      const id = choice.slice(choice.indexOf(':') + 1);
+      const found = getPlane(document, planeId)?.objects.find(
+        (object) => object.id === id,
+      );
+      if (found) resolved = `${resolved} ${commandQuoteToken(found.name)}`;
+    }
+    return resolved;
+  };
+
+  const buildLoggedCommand = (
+    source: string,
+    options: {
+      choice?: string;
+      selectionIds?: string[];
+      planeId?: string;
+      includeSelection?: boolean;
+    } = {},
+  ): string => {
+    const planeId = options.planeId ?? activePlaneId;
+    const resolved = resolveLoggedCommand(source, options.choice, planeId);
+    const executableLines = resolved
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#'));
+    const hasSelectLine = executableLines.some(
+      (line) => line.split(/\s+/)[0]?.toLowerCase() === 'select',
+    );
+    const usesSelection =
+      options.includeSelection !== false &&
+      !hasSelectLine &&
+      executableLines.some((line) => isSelectionDrivenCommandLine(line));
+    if (!usesSelection) return resolved;
+    const prefix = selectionPrefix(options.selectionIds ?? selectedObjectIds, planeId);
+    return prefix ? `${prefix}\n${resolved}` : resolved;
+  };
+
+  const runUiCommand = (
+    script: string,
+    options: {
+      summary: string;
+      planeId?: string;
+      mergeKey?: string;
+      selectionIds?: string[];
+      choice?: string;
+      log?: boolean;
+    },
+  ): CommandOutcome => {
+    const outcome = executeProgram(script, document, activePlaneId, {
+      selection: options.selectionIds ?? selectedObjectIds,
+      choice: options.choice,
+    });
+    if (outcome.document !== document) setDocument(outcome.document);
+    setActivePlaneId(outcome.activePlaneId);
+    appendConsole(outcome.messages);
+    if (outcome.error) {
+      appendConsole([`错误：${outcome.error}`]);
+      return outcome;
+    }
+    if (
+      options.log !== false &&
+      !(outcome.choices && outcome.choices.length > 0)
+    ) {
+      recordCommandEntry(script, {
+        planeId: outcome.activePlaneId,
+        planeName: getPlane(outcome.document, outcome.activePlaneId)?.name,
+        summary: options.summary,
+        mergeKey: options.mergeKey,
+      });
+    }
+    return outcome;
+  };
+
+  const writeSystemClipboard = async (text: string): Promise<void> => {
+    try {
+      if (window.svg3der?.writeClipboardText) {
+        await window.svg3der.writeClipboardText(text);
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendConsole([`写入系统剪贴板失败：${message}`]);
+    }
+  };
+
   useEffect(() => {
+    fullscreenPreviewRef.current = fullscreenPreview;
     liveStateRef.current = {
       document,
       activePlaneId,
       mode,
       selectedStrokes,
       showPreview,
+      fullscreenPreview,
     };
     dirtyRef.current = true;
     previewDirtyRef.current = true;
-  }, [document, activePlaneId, mode, selectedStrokes, showPreview]);
+  }, [document, activePlaneId, mode, selectedStrokes, showPreview, fullscreenPreview]);
 
   useEffect(() => {
     const key = mode === '2d' ? `${mode}:${activePlaneId}` : mode;
@@ -600,6 +857,16 @@ export default function EditorApp() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'F11') {
+        event.preventDefault();
+        shortcutsRef.current.toggleFullscreenPreview();
+        return;
+      }
+      if (event.key === 'Escape' && fullscreenPreviewRef.current) {
+        event.preventDefault();
+        shortcutsRef.current.exitFullscreenPreview();
+        return;
+      }
       if (
         event.code === 'Space' &&
         !event.repeat &&
@@ -681,6 +948,17 @@ export default function EditorApp() {
       } else if (key === 'o') {
         event.preventDefault();
         shortcutsRef.current.open();
+      } else if (key === 'n') {
+        event.preventDefault();
+        shortcutsRef.current.newProject();
+      } else if (key === 'c') {
+        event.preventDefault();
+        if (event.shiftKey) shortcutsRef.current.copyPlaneContent();
+        else shortcutsRef.current.copySelection();
+      } else if (key === 'v') {
+        event.preventDefault();
+        if (event.shiftKey) shortcutsRef.current.pastePlaneContent();
+        else shortcutsRef.current.pasteObjects();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -720,6 +998,10 @@ export default function EditorApp() {
   }, [consoleLines]);
 
   useEffect(() => {
+    commandLogRef.current?.scrollTo({ top: 999999 });
+  }, [commandLog]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     const buffer = bufferRef.current;
     const previewCanvas = previewCanvasRef.current;
@@ -754,11 +1036,13 @@ export default function EditorApp() {
           }
 
           const state = liveStateRef.current;
+          const renderMode: ViewMode = state.fullscreenPreview ? '3d' : state.mode;
           if (dirtyRef.current) {
             const evaluated: EvaluatedDocument = evaluateEditorDocument(buffer, state.document, {
-              mode: state.mode,
+              mode: renderMode,
               activePlaneId: state.activePlaneId,
-              selectedStrokes: state.selectedStrokes,
+              selectedStrokes: state.fullscreenPreview ? [] : state.selectedStrokes,
+              includeGuides: !state.fullscreenPreview,
             });
             renderer.setGeometry(buffer);
             pickRef.current = evaluated.pickSegments;
@@ -776,17 +1060,17 @@ export default function EditorApp() {
             state.document.planes[0];
           if (!activePlane) return;
           const pose = computeEditorCameraPose(
-            state.mode,
+            renderMode,
             canvas.width,
             canvas.height,
             activePlane,
-            viewRef.current,
+            state.fullscreenPreview ? fullscreenViewRef.current : viewRef.current,
           );
           viewProjRef.current = pose.viewProj;
           renderer.renderToCanvas(pose.viewProj, { time: 0, bloom: true });
 
           const previewRenderer = previewRendererRef.current;
-          if (state.mode === '2d' && state.showPreview && previewRenderer) {
+          if (!state.fullscreenPreview && state.mode === '2d' && state.showPreview && previewRenderer) {
             const previewDpr = Math.min(window.devicePixelRatio || 1, 2);
             const previewCssWidth = Math.max(1, previewCanvas.clientWidth || 1);
             const previewCssHeight = Math.max(1, previewCanvas.clientHeight || 1);
@@ -1381,35 +1665,37 @@ export default function EditorApp() {
   const handleAddPlane = (): void => {
     if (!activePlane) return;
     const frame = getPlaneFrame(activePlane);
-    const next = addPlane(document, {
-      origin: [
-        activePlane.origin[0] + frame.nx * 1.25,
-        activePlane.origin[1] + frame.ny * 1.25,
-        activePlane.origin[2] + frame.nz * 1.25,
-      ],
-      yawDeg: activePlane.yawDeg,
-      tiltDeg: activePlane.tiltDeg,
-      rollDeg: activePlane.rollDeg,
-    });
-    const created = next.planes[next.planes.length - 1];
-    setDocument(next);
-    setActivePlaneId(created.id);
+    const name = uniquePlaneName(document, 'plane');
+    const origin: [number, number, number] = [
+      activePlane.origin[0] + frame.nx * 1.25,
+      activePlane.origin[1] + frame.ny * 1.25,
+      activePlane.origin[2] + frame.nz * 1.25,
+    ];
+    const script = `plane add name=${commandQuoteValue(name)} x=${commandNumber(
+      origin[0],
+    )} y=${commandNumber(origin[1])} z=${commandNumber(origin[2])} yaw=${commandNumber(
+      activePlane.yawDeg,
+    )} tilt=${commandNumber(activePlane.tiltDeg)} roll=${commandNumber(activePlane.rollDeg)}`;
+    const outcome = runUiCommand(script, { summary: '新建平行平面' });
+    if (outcome.error) return;
+    setActivePlaneId(outcome.activePlaneId);
     clearSelection();
-    appendConsole([`已创建平行平面 ${created.name}。`]);
   };
 
   const handleAddObject = (type: ObjectType): void => {
     if (!activePlane) return;
-    const name = uniqueObjectName(document, type);
-    const next = addPrimitiveObject(document, activePlane.id, type, name);
-    const plane = getPlane(next, activePlane.id);
-    const created = plane?.objects.find((object) => object.name === name);
-    setDocument(next);
-    if (created) {
-      setSelectedObjectIds([created.id]);
-      setSelectedStrokes([]);
-      setSelectedGroupId(null);
-    }
+    const name = uniqueObjectName(document, type, activePlane.id);
+    const outcome = runUiCommand(`add ${type} name=${commandQuoteValue(name)}`, {
+      summary: `调色板：添加 ${getObjectSchema(type).label}`,
+    });
+    if (outcome.error) return;
+    const created = getPlane(outcome.document, activePlane.id)?.objects.find(
+      (object) => object.name === name,
+    );
+    if (!created) return;
+    setSelectedObjectIds([created.id]);
+    setSelectedStrokes([]);
+    setSelectedGroupId(null);
   };
 
   const handleObjectRowClick = (
@@ -1431,55 +1717,79 @@ export default function EditorApp() {
 
   const handleDeletePrimary = (): void => {
     if (!primarySelection) return;
-    const { plane, object } = primarySelection;
-    setDocument(deleteObject(document, plane.id, object.id));
+    const { object } = primarySelection;
+    const outcome = runUiCommand(`del ${commandQuoteToken(object.name)}`, {
+      summary: '删除对象',
+    });
+    if (outcome.error) return;
     setSelectedObjectIds([]);
     setSelectedStrokes((previous) =>
       previous.filter((stroke) => stroke.objectId !== object.id),
     );
     setSelectedGroupId(null);
-    appendConsole([`已删除 ${object.name}。`]);
   };
 
   const handleObjectStyle = (patch: Partial<StrokeStyle>): void => {
     if (!primarySelection) return;
-    setDocument((previous) =>
-      setObjectStyle(previous, primarySelection.plane.id, primarySelection.object.id, patch),
-    );
+    const { plane, object } = primarySelection;
+    const nextStyle: StrokeStyle = { ...object.style, ...patch };
+    runUiCommand(formatStyleCommand(object.name, nextStyle), {
+      summary: '修改对象样式',
+      mergeKey: `style:${plane.id}:${object.id}`,
+    });
   };
 
   const handleParamChange = (key: string, value: number | string): void => {
     if (!primarySelection) return;
-    setDocument((previous) =>
-      updateObjectParam(
-        previous,
-        primarySelection.plane.id,
-        primarySelection.object.id,
-        key,
-        value,
-      ),
+    const { plane, object } = primarySelection;
+    runUiCommand(
+      `set ${commandQuoteToken(object.name)} ${formatParamAssignment(key, value)}`,
+      {
+        summary: '修改对象参数',
+        mergeKey: `param:${plane.id}:${object.id}:${key}`,
+      },
     );
   };
 
   const handleSegmentStyle = (patch: Partial<StrokeStyle>): void => {
     if (selectedStrokes.length === 0) return;
-    setDocument((previous) => {
-      let next = previous;
-      for (const stroke of selectedStrokes) {
-        next = setStrokeStyle(next, stroke.planeId, stroke.objectId, stroke.strokeId, patch);
-      }
-      return next;
+    const commands: string[] = [];
+    const keys: string[] = [];
+    for (const stroke of selectedStrokes) {
+      const object = getPlane(document, stroke.planeId)?.objects.find(
+        (candidate) => candidate.id === stroke.objectId,
+      );
+      if (!object) continue;
+      const nextOverride: Partial<StrokeStyle> = {
+        ...(object.strokeStyles[String(stroke.strokeId)] ?? {}),
+        ...patch,
+      };
+      commands.push(formatSegmentStyleCommand(object.name, stroke.strokeId, nextOverride));
+      keys.push(`${stroke.planeId}:${stroke.objectId}:${stroke.strokeId}`);
+    }
+    if (commands.length === 0) return;
+    runUiCommand(commands.join('\n'), {
+      summary: '修改线段样式',
+      mergeKey: `segstyle:${keys.sort().join('|')}`,
     });
   };
 
   const handleClearSegmentStyle = (): void => {
     if (selectedStrokes.length === 0) return;
-    setDocument((previous) => {
-      let next = previous;
-      for (const stroke of selectedStrokes) {
-        next = clearStrokeStyle(next, stroke.planeId, stroke.objectId, stroke.strokeId);
-      }
-      return next;
+    const commands: string[] = [];
+    const keys: string[] = [];
+    for (const stroke of selectedStrokes) {
+      const object = getPlane(document, stroke.planeId)?.objects.find(
+        (candidate) => candidate.id === stroke.objectId,
+      );
+      if (!object) continue;
+      commands.push(`clearseg ${commandQuoteToken(object.name)} ${stroke.strokeId}`);
+      keys.push(`${stroke.planeId}:${stroke.objectId}:${stroke.strokeId}`);
+    }
+    if (commands.length === 0) return;
+    runUiCommand(commands.join('\n'), {
+      summary: '清除线段样式',
+      mergeKey: `segstyle:${keys.sort().join('|')}`,
     });
   };
 
@@ -1488,7 +1798,11 @@ export default function EditorApp() {
     if (document.planes.some((plane) => plane.id !== activePlane.id && plane.name === value)) {
       return;
     }
-    setDocument((previous) => setPlaneField(previous, activePlane.id, 'name', value));
+    const nextPlane = { ...activePlane, name: value };
+    runUiCommand(formatPlaneSetCommand(nextPlane), {
+      summary: '重命名平面',
+      mergeKey: `plane:${activePlane.id}`,
+    });
   };
 
   const handlePlaneNumberChange = (
@@ -1496,11 +1810,19 @@ export default function EditorApp() {
     value: number,
   ): void => {
     if (!activePlane || !Number.isFinite(value)) return;
-    setDocument((previous) => {
-      if (key === 'x') return setPlaneOrigin(previous, activePlane.id, 0, value);
-      if (key === 'y') return setPlaneOrigin(previous, activePlane.id, 1, value);
-      if (key === 'z') return setPlaneOrigin(previous, activePlane.id, 2, value);
-      return setPlaneField(previous, activePlane.id, key, value);
+    const nextPlane = {
+      ...activePlane,
+      origin: [...activePlane.origin] as [number, number, number],
+    };
+    if (key === 'x' || key === 'y' || key === 'z') {
+      const axis = key === 'x' ? 0 : key === 'y' ? 1 : 2;
+      nextPlane.origin[axis] = value;
+    } else {
+      nextPlane[key] = value;
+    }
+    runUiCommand(formatPlaneSetCommand(nextPlane), {
+      summary: '修改平面变换',
+      mergeKey: `plane:${activePlane.id}`,
     });
   };
 
@@ -1544,21 +1866,21 @@ export default function EditorApp() {
 
   const handleCreateGroup = (): void => {
     if (!activePlane || !canCreateGroup) return;
-    const next = addGroup(
-      document,
-      activePlane.id,
-      selectedObjectsOnActivePlane.map((object) => object.id),
+    const groupName = uniqueGroupName(document, activePlane.id);
+    const memberNames = selectedObjectsOnActivePlane.map((object) => object.name);
+    const script = `group add ${memberNames
+      .map(commandQuoteToken)
+      .join(' ')} name=${commandQuoteValue(groupName)}`;
+    const outcome = runUiCommand(script, { summary: '成组' });
+    if (outcome.error) return;
+    const createdGroup = getPlane(outcome.document, activePlane.id)?.groups.find(
+      (group) => group.name === groupName,
     );
-    if (next === document) return;
-    const createdPlane = getPlane(next, activePlane.id);
-    const group = createdPlane?.groups[createdPlane.groups.length - 1];
-    setDocument(next);
     setSelectedStrokes([]);
-    if (group) {
-      setSelectedGroupId(group.id);
-      setSelectedObjectIds(group.objectIds);
+    if (createdGroup) {
+      setSelectedGroupId(createdGroup.id);
+      setSelectedObjectIds(createdGroup.objectIds);
     }
-    appendConsole([`已创建组 ${group?.name ?? ''}。`]);
   };
 
   const handleSelectGroup = (groupId: string): void => {
@@ -1572,19 +1894,24 @@ export default function EditorApp() {
 
   const handleUngroup = (): void => {
     if (!activePlane || !selectedGroup) return;
-    setDocument(removeGroup(document, activePlane.id, selectedGroup.id));
+    const outcome = runUiCommand(
+      `group ungroup ${commandQuoteToken(selectedGroup.name)}`,
+      { summary: '解组' },
+    );
+    if (outcome.error) return;
     setSelectedGroupId(null);
-    appendConsole([`已解组 ${selectedGroup.name}。`]);
   };
 
   const handleDeleteGroup = (): void => {
     if (!activePlane || !selectedGroup) return;
     const groupName = selectedGroup.name;
-    setDocument(deleteGroup(document, activePlane.id, selectedGroup.id, true));
+    const outcome = runUiCommand(`group delete ${commandQuoteToken(groupName)}`, {
+      summary: '删除组及成员',
+    });
+    if (outcome.error) return;
     setSelectedGroupId(null);
     setSelectedStrokes([]);
     setSelectedObjectIds([]);
-    appendConsole([`已删除组 ${groupName} 及其成员对象。`]);
   };
 
   const handleGroupNumberChange = (
@@ -1592,104 +1919,92 @@ export default function EditorApp() {
     value: number,
   ): void => {
     if (!activePlane || !selectedGroup || !Number.isFinite(value)) return;
-    setDocument((previous) =>
-      updateGroupField(previous, activePlane.id, selectedGroup.id, key, value),
-    );
+    const nextGroup = { ...selectedGroup, [key]: value };
+    runUiCommand(formatGroupSetCommand(nextGroup), {
+      summary: '修改组变换',
+      mergeKey: `group-values:${selectedGroup.id}`,
+    });
   };
 
   const handleGroupNameChange = (value: string): void => {
     if (!activePlane || !selectedGroup) return;
-    setDocument((previous) =>
-      updateGroupField(previous, activePlane.id, selectedGroup.id, 'name', value),
+    if (!value.trim()) return;
+    runUiCommand(
+      `group set ${commandQuoteToken(selectedGroup.name)} name=${commandQuoteValue(
+        value,
+      )}`,
+      { summary: '重命名组' },
     );
   };
 
   const handleGroupStyle = (patch: Partial<StrokeStyle>): void => {
     if (!activePlane || !selectedGroup) return;
-    setDocument((previous) => {
-      let next = previous;
-      for (const objectId of selectedGroup.objectIds) {
-        next = setObjectStyle(next, activePlane.id, objectId, patch);
-      }
-      return next;
+    const commands: string[] = [];
+    for (const objectId of selectedGroup.objectIds) {
+      const object = activePlane.objects.find((candidate) => candidate.id === objectId);
+      if (!object) continue;
+      commands.push(formatStyleCommand(object.name, { ...object.style, ...patch }));
+    }
+    if (commands.length === 0) return;
+    runUiCommand(commands.join('\n'), {
+      summary: '修改组样式',
+      mergeKey: `group-style:${selectedGroup.id}`,
     });
   };
 
   const handleSelectedObjectsStyle = (patch: Partial<StrokeStyle>): void => {
     if (!activePlane || selectedObjectsOnActivePlane.length === 0) return;
-    setDocument((previous) => {
-      let next = previous;
-      for (const object of selectedObjectsOnActivePlane) {
-        next = setObjectStyle(next, activePlane.id, object.id, patch);
-      }
-      return next;
+    const commands = selectedObjectsOnActivePlane.map((object) =>
+      formatStyleCommand(object.name, { ...object.style, ...patch }),
+    );
+    runUiCommand(commands.join('\n'), {
+      summary: '修改所选对象样式',
+      mergeKey: `selected-style:${selectedObjectsOnActivePlane
+        .map((object) => object.id)
+        .sort()
+        .join(',')}`,
     });
   };
 
   const handleCreateChain = (): void => {
     if (!activePlane || !canCreateChain) return;
-    const name = uniqueObjectName(document, 'chain');
+    const name = uniqueObjectName(document, 'chain', activePlane.id);
     const step = Math.max(1, Math.min(16, Math.round(chainStep)));
-    const next = addPointChainObject(
-      document,
-      activePlane.id,
-      pointLikeSelectedObjects.map((object) => object.id),
-      chainMode,
-      step,
-      name,
+    const script = `chain ${pointLikeSelectedObjects
+      .map((object) => commandQuoteToken(object.name))
+      .join(' ')} mode=${chainMode} step=${step} name=${commandQuoteValue(name)}`;
+    const outcome = runUiCommand(script, { summary: '由所选点连图' });
+    if (outcome.error) return;
+    const created = getPlane(outcome.document, activePlane.id)?.objects.find(
+      (object) => object.name === name,
     );
-    const createdPlane = getPlane(next, activePlane.id);
-    const created = createdPlane?.objects.find((object) => object.name === name);
-    setDocument(next);
     if (created) {
       setSelectedObjectIds([created.id]);
       setSelectedStrokes([]);
     }
     setSelectedGroupId(null);
-    appendConsole([`已由所选点创建 ${name}（${chainMode}）。`]);
   };
 
   const handlePlaneFromHinge = (): void => {
     if (!activePlane || !hingeSource) return;
-    try {
-      const result = addPlaneFromGuide(
-        document,
-        activePlane.id,
-        hingeSource.id,
-        hingeAngle,
-      );
-      setDocument(result.document);
-      setActivePlaneId(result.planeId);
-      clearSelection();
-      appendConsole([`已绕 ${hingeSource.name} 旋转 ${hingeAngle}° 创建新平面。`]);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      appendConsole([`创建平面失败：${message}`]);
-    }
+    const script = `plane hinge ${commandQuoteToken(hingeSource.name)} angle=${commandNumber(
+      hingeAngle,
+    )}`;
+    const outcome = runUiCommand(script, { summary: '由辅助线建平面' });
+    if (outcome.error) return;
+    setActivePlaneId(outcome.activePlaneId);
+    clearSelection();
   };
 
   const handlePlaneFromLinePoint = (): void => {
     if (!activePlane || !planeLineSource || !planePointSource) return;
-    try {
-      const result = addPlaneFromLineAndPoint(
-        document,
-        activePlane.id,
-        planeLineSource.id,
-        planePointSource.id,
-        hingeAngle,
-      );
-      setDocument(result.document);
-      setActivePlaneId(result.planeId);
-      clearSelection();
-      appendConsole([
-        `已由交线 ${planeLineSource.name} 和点 ${planePointSource.name} 创建新平面（二面角 ${hingeAngle}°${
-          result.pointOnLine ? '，中心为所选点' : '，中心为所选点到交线的垂足'
-        }）。`,
-      ]);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      appendConsole([`创建平面失败：${message}`]);
-    }
+    const script = `plane from ${commandQuoteToken(
+      planeLineSource.name,
+    )} ${commandQuoteToken(planePointSource.name)} ${commandNumber(hingeAngle)}`;
+    const outcome = runUiCommand(script, { summary: '由交线与点建平面' });
+    if (outcome.error) return;
+    setActivePlaneId(outcome.activePlaneId);
+    clearSelection();
   };
 
   const undoDocument = (): void => {
@@ -1752,7 +2067,8 @@ export default function EditorApp() {
       const result = await window.svg3der.openProject();
       if (!result) return;
       const project = parseProject(result.data);
-      setHistory({ past: [], present: project.document, future: [] });
+      const syncedDocument = syncPlaneIntersections(project.document);
+      setHistory({ past: [], present: syncedDocument, future: [] });
       setActivePlaneId(project.activePlaneId);
       setMode(project.mode);
       setActiveTool('select');
@@ -1767,6 +2083,8 @@ export default function EditorApp() {
       setProjectPath(result.path);
       setDirty(false);
       lastRepeatRef.current = null;
+      setCommandLog([]);
+      setConsoleTab('script');
       appendConsole([`已打开工程：${result.path}`]);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1815,10 +2133,11 @@ export default function EditorApp() {
       }
       let next = document;
       let targetObjectId: string;
+      const newObjectIds: string[] = [];
       if (target.kind === 'point' && target.objectId) {
         targetObjectId = target.objectId;
       } else if (target.kind === 'intersection' && target.aId && target.bId) {
-        const pointName = uniqueObjectName(next, 'intersection');
+        const pointName = uniqueObjectName(next, 'intersection', activePlaneId);
         next = addIntersectionPointObject(
           next,
           activePlaneId,
@@ -1833,8 +2152,9 @@ export default function EditorApp() {
         );
         if (!createdTarget) return false;
         targetObjectId = createdTarget.id;
+        newObjectIds.push(createdTarget.id);
       } else {
-        const pointName = uniqueObjectName(next, 'point');
+        const pointName = uniqueObjectName(next, 'point', activePlaneId);
         next = addPrimitiveObject(next, activePlaneId, 'point', pointName);
         const createdTarget = getPlane(next, activePlaneId)?.objects.find(
           (object) => object.name === pointName,
@@ -1843,8 +2163,9 @@ export default function EditorApp() {
         next = updateObjectParam(next, activePlaneId, createdTarget.id, 'x', target.localX);
         next = updateObjectParam(next, activePlaneId, createdTarget.id, 'y', target.localY);
         targetObjectId = createdTarget.id;
+        newObjectIds.push(createdTarget.id);
       }
-      const segmentName = uniqueObjectName(next, 'segment');
+      const segmentName = uniqueObjectName(next, 'segment', activePlaneId);
       next = addConstructedObject(
         next,
         activePlaneId,
@@ -1856,7 +2177,15 @@ export default function EditorApp() {
         (object) => object.name === segmentName,
       );
       if (!created) return false;
+      newObjectIds.push(created.id);
       setDocument(next);
+      const logCommands = serializeObjectsForLog(next, activePlaneId, newObjectIds);
+      if (logCommands) {
+        recordCommandEntry(logCommands, {
+          planeId: activePlaneId,
+          summary: '双击点连线',
+        });
+      }
       applyStrokeSelection(
         { planeId: activePlaneId, objectId: created.id, strokeId: 0 },
         false,
@@ -1911,7 +2240,7 @@ export default function EditorApp() {
         }
         if (sourceObject && sourceStroke && chosenFraction && CURVE_LIKE_TYPES.has(sourceObject.type)) {
           {
-            const name = uniqueObjectName(document, 'curvePoint');
+            const name = uniqueObjectName(document, 'curvePoint', activePlaneId);
             let next = addCurvePointObject(
               document,
               activePlaneId,
@@ -1932,6 +2261,13 @@ export default function EditorApp() {
                 sourceStroke.id,
               );
               setDocument(next);
+              const logCommands = serializeObjectsForLog(next, activePlaneId, [created.id]);
+              if (logCommands) {
+                recordCommandEntry(logCommands, {
+                  planeId: activePlaneId,
+                  summary: '取点工具：线上点',
+                });
+              }
               applyStrokeSelection(
                 { planeId: activePlaneId, objectId: created.id, strokeId: 0 },
                 additiveStroke,
@@ -1942,7 +2278,7 @@ export default function EditorApp() {
           }
         }
       }
-      const name = uniqueObjectName(document, 'point');
+      const name = uniqueObjectName(document, 'point', activePlaneId);
       let next = addPrimitiveObject(document, activePlaneId, 'point', name);
       const created = getPlane(next, activePlaneId)?.objects.find(
         (object) => object.name === name,
@@ -1951,6 +2287,13 @@ export default function EditorApp() {
       next = updateObjectParam(next, activePlaneId, created.id, 'x', localX);
       next = updateObjectParam(next, activePlaneId, created.id, 'y', localY);
       setDocument(next);
+      const logCommands = serializeObjectsForLog(next, activePlaneId, [created.id]);
+      if (logCommands) {
+        recordCommandEntry(logCommands, {
+          planeId: activePlaneId,
+          summary: '取点工具：自由点',
+        });
+      }
       applyStrokeSelection(
         { planeId: activePlaneId, objectId: created.id, strokeId: 0 },
         additiveStroke,
@@ -2054,7 +2397,7 @@ export default function EditorApp() {
           }
         }
         if (best) {
-          const name = uniqueObjectName(document, 'intersection');
+          const name = uniqueObjectName(document, 'intersection', activePlaneId);
           let next = addIntersectionPointObject(
             document,
             activePlaneId,
@@ -2071,6 +2414,13 @@ export default function EditorApp() {
             next = updateObjectParam(next, activePlaneId, created.id, 'a', best.a.id);
             next = updateObjectParam(next, activePlaneId, created.id, 'b', best.b.id);
             setDocument(next);
+            const logCommands = serializeObjectsForLog(next, activePlaneId, [created.id]);
+            if (logCommands) {
+              recordCommandEntry(logCommands, {
+                planeId: activePlaneId,
+                summary: '点击交点创建交点',
+              });
+            }
             applyStrokeSelection(
               { planeId: activePlaneId, objectId: created.id, strokeId: 0 },
               additiveStroke,
@@ -2127,6 +2477,194 @@ export default function EditorApp() {
     if (outcome.activePlaneId !== activePlaneId) clearSelection();
   };
 
+  const copySelectionToClipboard = (): void => {
+    const collected = collectCopyBundle(document, activePlaneId, selectedObjectIds);
+    if (collected.error || !collected.bundle) {
+      appendConsole([collected.error ?? '没有可复制的对象。']);
+      return;
+    }
+    objectClipboardRef.current = collected.bundle;
+    const sourceScript = serializeBundleWithSourceNames(collected.bundle).commands;
+    if (!sourceScript) {
+      appendConsole(['没有可复制的对象。']);
+      return;
+    }
+    void writeSystemClipboard(sourceScript);
+    appendConsole([`已复制 ${collected.bundle.objects.length} 个对象。`]);
+    recordCommandEntry(sourceScript, {
+      planeId: activePlaneId,
+      summary: `复制选区（${collected.bundle.objects.length} 个对象）`,
+    });
+  };
+
+  const copyPlaneContentToClipboard = (): void => {
+    const collected = collectCopyBundle(document, activePlaneId, [], { wholePlane: true });
+    if (collected.error || !collected.bundle) {
+      appendConsole([collected.error ?? '当前平面没有可复制的内容。']);
+      return;
+    }
+    planeClipboardRef.current = collected.bundle;
+    const sourceScript = serializeBundleWithSourceNames(collected.bundle).commands;
+    if (!sourceScript) {
+      appendConsole(['当前平面没有可复制的内容。']);
+      return;
+    }
+    void writeSystemClipboard(sourceScript);
+    appendConsole([`已复制整面内容（${collected.bundle.objects.length} 个对象）。`]);
+    recordCommandEntry(sourceScript, {
+      planeId: activePlaneId,
+      summary: `复制整面内容（${collected.bundle.objects.length} 个对象）`,
+    });
+  };
+
+  const pasteObjectsIntoActivePlane = (): void => {
+    const bundle = objectClipboardRef.current;
+    if (!bundle) {
+      appendConsole(['剪贴板中没有复制的对象。']);
+      return;
+    }
+    let serialized;
+    try {
+      serialized = serializeCopyBundle(bundle, {
+        targetObjectNames: targetObjectNames(document, activePlaneId),
+        targetGroupNames: targetGroupNames(document, activePlaneId),
+      });
+    } catch (error) {
+      appendConsole([
+        `粘贴失败：${error instanceof Error ? error.message : String(error)}`,
+      ]);
+      return;
+    }
+    if (!serialized.commands) {
+      appendConsole(['剪贴板中没有可粘贴的对象。']);
+      return;
+    }
+    const outcome = runUiCommand(serialized.commands, { summary: '粘贴对象' });
+    if (outcome.error) return;
+    selectOutcomeObjects(outcome);
+  };
+
+  const pastePlaneContentIntoActivePlane = (): void => {
+    const bundle = planeClipboardRef.current;
+    if (!bundle) {
+      appendConsole(['剪贴板中没有复制的整面内容。']);
+      return;
+    }
+    let serialized;
+    try {
+      serialized = serializeCopyBundle(bundle, {
+        targetObjectNames: targetObjectNames(document, activePlaneId),
+        targetGroupNames: targetGroupNames(document, activePlaneId),
+      });
+    } catch (error) {
+      appendConsole([
+        `粘贴失败：${error instanceof Error ? error.message : String(error)}`,
+      ]);
+      return;
+    }
+    if (!serialized.commands) {
+      appendConsole(['剪贴板中没有可粘贴的整面内容。']);
+      return;
+    }
+    const outcome = runUiCommand(serialized.commands, { summary: '粘贴整面内容' });
+    if (outcome.error) return;
+    selectOutcomeObjects(outcome);
+  };
+
+  const copyPlaneAsNew = (): void => {
+    let script: string;
+    let newPlaneName: string;
+    try {
+      const built = buildNewPlaneCopyScript(document, activePlaneId);
+      script = built.commands;
+      newPlaneName = built.newPlaneName;
+    } catch (error) {
+      appendConsole([
+        `复制整面失败：${error instanceof Error ? error.message : String(error)}`,
+      ]);
+      return;
+    }
+    const outcome = runUiCommand(script, { summary: '整面复制为新平面' });
+    if (outcome.error) return;
+    setActivePlaneId(outcome.activePlaneId);
+    clearSelection();
+    appendConsole([`已复制为新平面 ${newPlaneName}。`]);
+  };
+
+  const runClipboardCommand = (name: string): boolean => {
+    if (name === 'copy') {
+      copySelectionToClipboard();
+      return true;
+    }
+    if (name === 'copyall') {
+      copyPlaneContentToClipboard();
+      return true;
+    }
+    if (name === 'paste') {
+      pasteObjectsIntoActivePlane();
+      return true;
+    }
+    if (name === 'pasteall') {
+      pastePlaneContentIntoActivePlane();
+      return true;
+    }
+    if (name === 'copyplane' || name === 'newplanecopy') {
+      copyPlaneAsNew();
+      return true;
+    }
+    return false;
+  };
+
+  const copyReplayScriptForPlane = (): void => {
+    const collected = collectCopyBundle(document, activePlaneId, [], { wholePlane: true });
+    if (collected.error || !collected.bundle) {
+      appendConsole([collected.error ?? '当前平面没有可复制的对象。']);
+      return;
+    }
+    const serialized = serializeBundleWithSourceNames(collected.bundle);
+    if (!serialized.commands) {
+      appendConsole(['当前平面没有可复制的对象。']);
+      return;
+    }
+    void writeSystemClipboard(serialized.commands);
+    appendConsole([
+      `已复制本面回放命令（${serialized.objectCount} 个对象、${serialized.groupCount} 个组）。`,
+    ]);
+  };
+
+  const copyReplayScriptForSelection = (): void => {
+    const collected = collectCopyBundle(document, activePlaneId, selectedObjectIds);
+    if (collected.error || !collected.bundle) {
+      appendConsole([collected.error ?? '没有选中的对象。']);
+      return;
+    }
+    const serialized = serializeBundleWithSourceNames(collected.bundle);
+    if (!serialized.commands) {
+      appendConsole(['没有选中的对象。']);
+      return;
+    }
+    void writeSystemClipboard(serialized.commands);
+    appendConsole([
+      `已复制选中对象回放命令（${serialized.objectCount} 个对象、${serialized.groupCount} 个组）。`,
+    ]);
+  };
+
+  const copyHistoryForActivePlane = (): void => {
+    const entries = commandLog.filter((entry) => entry.planeId === activePlaneId);
+    if (entries.length === 0) {
+      appendConsole(['当前平面还没有成功的命令记录。']);
+      return;
+    }
+    const text = entries.map((entry) => entry.commands).join('\n');
+    void writeSystemClipboard(text);
+    appendConsole([`已复制当前平面的 ${entries.length} 条命令记录。`]);
+  };
+
+  const copyCommandText = (text: string): void => {
+    void writeSystemClipboard(text);
+    appendConsole(['已复制命令文本。']);
+  };
+
   const presentChoiceOutcome = (
     source: string,
     choices: CommandChoice[],
@@ -2155,6 +2693,8 @@ export default function EditorApp() {
   };
 
   const runSelectionCommand = (source: string): void => {
+    const startPlaneId = activePlaneId;
+    const startSelectionIds = selectedObjectIds;
     const outcome = executeProgram(source, document, activePlaneId, {
       selection: selectedObjectIds,
     });
@@ -2172,9 +2712,35 @@ export default function EditorApp() {
     }
     selectOutcomeObjects(outcome);
     rememberRepeat(source, outcome.repeatChoice);
+    if (!/^\s*help\b/i.test(source)) {
+      recordCommandEntry(
+        buildLoggedCommand(source, {
+          choice: outcome.repeatChoice,
+          selectionIds: startSelectionIds,
+          planeId: startPlaneId,
+        }),
+        {
+          planeId: outcome.activePlaneId,
+          planeName: getPlane(outcome.document, outcome.activePlaneId)?.name,
+          summary: '对称 / 旋转按钮',
+        },
+      );
+    }
   };
 
   const handleRunCommands = (): void => {
+    const startPlaneId = activePlaneId;
+    const startSelectionIds = selectedObjectIds;
+    const preflightLines = commandSource
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !line.startsWith('#'));
+    if (
+      preflightLines.length === 1 &&
+      runClipboardCommand(preflightLines[0].toLowerCase())
+    ) {
+      return;
+    }
     const outcome = executeProgram(commandSource, document, activePlaneId, {
       selection: selectedObjectIds,
     });
@@ -2199,15 +2765,31 @@ export default function EditorApp() {
     ) {
       rememberRepeat(commandSource, outcome.repeatChoice);
     }
+    if (
+      !outcome.error &&
+      !(outcome.choices && outcome.choices.length > 0) &&
+      !/^\s*help\b/i.test(commandSource)
+    ) {
+      recordCommandEntry(
+        buildLoggedCommand(commandSource, {
+          selectionIds: startSelectionIds,
+          planeId: startPlaneId,
+        }),
+        {
+          planeId: outcome.activePlaneId,
+          planeName: getPlane(outcome.document, outcome.activePlaneId)?.name,
+          summary: '脚本',
+        },
+      );
+    }
   };
 
   const handleSyncCorners = (): void => {
     if (!primaryObject) return;
     if (primaryObject.type !== 'polygon' && primaryObject.type !== 'rectangle') return;
-    const next = syncCornerPoints(document, activePlaneId, primaryObject.id);
-    if (next === document) return;
-    setDocument(next);
-    appendConsole([`已为 ${primaryObject.name} 补齐拐角点。`]);
+    runUiCommand(`corners ${commandQuoteToken(primaryObject.name)}`, {
+      summary: '补齐拐角点',
+    });
   };
 
   const openQuickCommand = (): void => {
@@ -2230,6 +2812,13 @@ export default function EditorApp() {
   };
 
   const runQuickCommandSource = (source: string, choice?: string): void => {
+    const startPlaneId = activePlaneId;
+    const startSelectionIds = selectedObjectIds;
+    const clipboardName = source.trim().toLowerCase();
+    if (runClipboardCommand(clipboardName)) {
+      closeQuickCommand();
+      return;
+    }
     const outcome = executeProgram(
       source,
       document,
@@ -2261,6 +2850,20 @@ export default function EditorApp() {
     }
     selectOutcomeObjects(outcome);
     rememberRepeat(source, outcome.repeatChoice ?? choice);
+    if (!/^\s*help\b/i.test(source)) {
+      recordCommandEntry(
+        buildLoggedCommand(source, {
+          choice: outcome.repeatChoice ?? choice,
+          selectionIds: startSelectionIds,
+          planeId: startPlaneId,
+        }),
+        {
+          planeId: outcome.activePlaneId,
+          planeName: getPlane(outcome.document, outcome.activePlaneId)?.name,
+          summary: '快速命令',
+        },
+      );
+    }
     closeQuickCommand();
   };
 
@@ -2298,26 +2901,26 @@ export default function EditorApp() {
       return;
     }
     if (selectedObjectIds.length === 0) return;
-    const ids = new Set(selectedObjectIds);
-    let next = document;
-    let deleted = 0;
-    for (const plane of document.planes) {
-      for (const object of plane.objects) {
-        if (!ids.has(object.id)) continue;
-        const after = deleteObject(next, plane.id, object.id);
-        if (after !== next) {
-          next = after;
-          deleted += 1;
-        }
-      }
+    const deletable = selectedObjectsOnActivePlane.filter(
+      (object) => object.type !== 'planeIntersection',
+    );
+    if (
+      selectedObjectsOnActivePlane.some((object) => object.type === 'planeIntersection')
+    ) {
+      appendConsole([
+        '交线对象由平面自动维护，不能删除；可在右侧切换为辅助线或修改样式。',
+      ]);
     }
-    if (deleted === 0) return;
-    setDocument(next);
+    if (deletable.length === 0) return;
+    const script = deletable
+      .map((object) => `del ${commandQuoteToken(object.name)}`)
+      .join('\n');
+    const outcome = runUiCommand(script, { summary: '删除对象' });
+    if (outcome.error) return;
     setSelectedObjectIds([]);
     setSelectedStrokes([]);
     setSelectedGroupId(null);
     clearPointFlow();
-    appendConsole([`已删除 ${deleted} 个选中对象。`]);
   };
 
   const handleRepeatLast = (): void => {
@@ -2327,6 +2930,8 @@ export default function EditorApp() {
       return;
     }
     if (pointFlowRef.current) clearPointFlow();
+    const startPlaneId = activePlaneId;
+    const startSelectionIds = selectedObjectIds;
     let choice = recipe.choice;
     if (choice?.startsWith('axis:')) {
       const axisId = choice.slice('axis:'.length);
@@ -2364,10 +2969,203 @@ export default function EditorApp() {
     }
     selectOutcomeObjects(outcome);
     rememberRepeat(recipe.source, outcome.repeatChoice ?? choice);
+    recordCommandEntry(
+      buildLoggedCommand(recipe.source, {
+        choice,
+        selectionIds: startSelectionIds,
+        planeId: startPlaneId,
+      }),
+      {
+        planeId: outcome.activePlaneId,
+        planeName: getPlane(outcome.document, outcome.activePlaneId)?.name,
+        summary: '重复上一次操作',
+      },
+    );
     appendConsole([
       `已重复上一次操作：${recipe.source}${choice ? '（沿用上次所选解）' : ''}。`,
     ]);
   };
+
+  const exitFullscreenPreview = (): void => {
+    if (!fullscreenPreviewRef.current) {
+      setFullscreenPreview(false);
+      return;
+    }
+    fullscreenPreviewRef.current = false;
+    setFullscreenPreview(false);
+    if (window.svg3der?.setFullscreen) {
+      void window.svg3der.setFullscreen(false).catch(() => {
+        // The window may already have left fullscreen via the OS shortcut.
+      });
+    }
+  };
+
+  const enterFullscreenPreview = (): void => {
+    if (fullscreenPreviewRef.current) return;
+    if (pointFlowRef.current) clearPointFlow();
+    if (quickCommandOpenRef.current) closeQuickCommand();
+    fullscreenViewRef.current =
+      mode === '3d'
+        ? { ...viewRef.current }
+        : { ...previewViewRef.current };
+    fullscreenPreviewRef.current = true;
+    setFullscreenPreview(true);
+    if (window.svg3der?.setFullscreen) {
+      void window.svg3der.setFullscreen(true).catch((error: unknown) => {
+        appendConsole([
+          `进入系统全屏失败：${error instanceof Error ? error.message : String(error)}`,
+        ]);
+      });
+    }
+  };
+
+  const toggleFullscreenPreview = (): void => {
+    if (fullscreenPreviewRef.current) exitFullscreenPreview();
+    else enterFullscreenPreview();
+  };
+
+  const handleNewProject = (): void => {
+    if (dirty && !window.confirm('当前工程尚未保存，确定新建吗？')) return;
+    if (fullscreenPreviewRef.current) exitFullscreenPreview();
+    const blank = syncPlaneIntersections(createDefaultDocument());
+    setHistory({ past: [], present: blank, future: [] });
+    setActivePlaneId('plane-main');
+    setMode('2d');
+    setActiveTool('select');
+    setShowPreview(true);
+    setSelectedStrokes([]);
+    setSelectedObjectIds([]);
+    setSelectedGroupId(null);
+    setProjectPath(null);
+    setDirty(false);
+    setCommandLog([]);
+    setConsoleTab('script');
+    setConsoleOpen(false);
+    setConsoleLines([...INITIAL_CONSOLE, '已新建工程。']);
+    setCommandSource('');
+    viewRef.current = createDefaultCameraView();
+    viewResetKeyRef.current = '2d:plane-main';
+    lastRepeatRef.current = null;
+    closeQuickCommand();
+    clearPointFlow();
+  };
+
+  const handleMenuAction = (action: MenuAction): void => {
+    switch (action) {
+      case 'file:new':
+        handleNewProject();
+        break;
+      case 'file:open':
+        void handleOpenProject();
+        break;
+      case 'file:save':
+        void handleSaveProject(false);
+        break;
+      case 'file:saveAs':
+        void handleSaveProject(true);
+        break;
+      case 'edit:undo':
+        undoDocument();
+        break;
+      case 'edit:redo':
+        redoDocument();
+        break;
+      case 'edit:copy':
+        copySelectionToClipboard();
+        break;
+      case 'edit:paste':
+        pasteObjectsIntoActivePlane();
+        break;
+      case 'edit:delete':
+        handleDeleteSelection();
+        break;
+      case 'edit:copy-plane':
+        copyPlaneContentToClipboard();
+        break;
+      case 'edit:paste-plane':
+        pastePlaneContentIntoActivePlane();
+        break;
+      case 'edit:copy-plane-as-new':
+      case 'plane:duplicate':
+        copyPlaneAsNew();
+        break;
+      case 'plane:new-parallel':
+        handleAddPlane();
+        break;
+      case 'plane:from-hinge':
+        handlePlaneFromHinge();
+        break;
+      case 'plane:from-line-point':
+        handlePlaneFromLinePoint();
+        break;
+      case 'view:2d':
+        setMode('2d');
+        break;
+      case 'view:3d':
+        setMode('3d');
+        break;
+      case 'view:toggle-preview':
+        if (mode === '2d') setShowPreview((previous) => !previous);
+        else {
+          setMode('2d');
+          setShowPreview(true);
+        }
+        break;
+      case 'view:toggle-script':
+        if (consoleOpen && consoleTab === 'script') setConsoleOpen(false);
+        else {
+          setConsoleOpen(true);
+          setConsoleTab('script');
+        }
+        break;
+      case 'view:toggle-commands':
+        if (consoleOpen && consoleTab === 'commands') setConsoleOpen(false);
+        else {
+          setConsoleOpen(true);
+          setConsoleTab('commands');
+        }
+        break;
+      case 'view:fullscreen-preview':
+        toggleFullscreenPreview();
+        break;
+      case 'view:recenter':
+        recenterView();
+        break;
+      case 'view:reset':
+        resetView();
+        break;
+      case 'help:commands':
+        setConsoleOpen(true);
+        setConsoleTab('script');
+        appendConsole([COMMAND_HELP]);
+        break;
+      default:
+        break;
+    }
+  };
+
+  menuActionRef.current = handleMenuAction;
+
+  useEffect(() => {
+    const unsubscribe = window.svg3der?.onMenuAction?.((action) => {
+      menuActionRef.current(action);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = window.svg3der?.onFullscreenChange?.((isFullscreen) => {
+      if (!isFullscreen && fullscreenPreviewRef.current) {
+        fullscreenPreviewRef.current = false;
+        setFullscreenPreview(false);
+      }
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
 
   const beginPointFlow = (anchor: PointFlowAnchor): void => {
     pointFlowRef.current = anchor;
@@ -2660,6 +3458,23 @@ export default function EditorApp() {
         };
       });
       setDirty(true);
+      const movedPlane = getPlane(session.currentDocument, session.planeId);
+      const movedObject = movedPlane?.objects.find(
+        (object) => object.id === session.objectId,
+      );
+      if (movedObject) {
+        const x = typeof movedObject.params.x === 'number' ? movedObject.params.x : 0;
+        const y = typeof movedObject.params.y === 'number' ? movedObject.params.y : 0;
+        recordCommandEntry(
+          `set ${commandQuoteToken(movedObject.name)} x=${commandNumber(x)} y=${commandNumber(y)}`,
+          {
+            planeId: session.planeId,
+            planeName: movedPlane?.name,
+            summary: '拖动自由点',
+            mergeKey: `drag:${session.planeId}:${session.objectId}`,
+          },
+        );
+      }
       return;
     }
     setHistory((previous) => ({ ...previous, present: session.baseDocument }));
@@ -2780,6 +3595,30 @@ export default function EditorApp() {
     repeatLast: () => {
       handleRepeatLast();
     },
+    newProject: () => {
+      handleNewProject();
+    },
+    copySelection: () => {
+      copySelectionToClipboard();
+    },
+    pasteObjects: () => {
+      pasteObjectsIntoActivePlane();
+    },
+    copyPlaneContent: () => {
+      copyPlaneContentToClipboard();
+    },
+    pastePlaneContent: () => {
+      pastePlaneContentIntoActivePlane();
+    },
+    copyPlaneAsNew: () => {
+      copyPlaneAsNew();
+    },
+    toggleFullscreenPreview: () => {
+      toggleFullscreenPreview();
+    },
+    exitFullscreenPreview: () => {
+      exitFullscreenPreview();
+    },
   };
 
   if (!activePlane) {
@@ -2793,8 +3632,10 @@ export default function EditorApp() {
   }
 
   return (
-    <div className="editor-app">
-      <header className="editor-topbar">
+    <div
+      className={`editor-app ${fullscreenPreview ? 'is-fullscreen-preview' : ''}`}
+    >
+      <header className="editor-topbar" title={gpuName || 'WebGPU'}>
         <div className="editor-brand">
           <span className="editor-brand-mark">✦</span>
           <div>
@@ -2802,49 +3643,10 @@ export default function EditorApp() {
             <div className="editor-brand-sub">
               {mode === '2d' ? '2D 平面' : '3D 场景'} · {planeLabel} ·{' '}
               {document.planes.length} 平面 · {planeObjectCount} 对象 ·{' '}
-              {formatNumber(evalInfo.lineSegments)} 线段
+              {formatNumber(evalInfo.lineSegments)} 线段 · {projectLabel}
+              {dirty ? ' •' : ''}
             </div>
           </div>
-        </div>
-        <div className="editor-top-file" title={gpuName || 'WebGPU'}>
-          <button
-            className="editor-button editor-button-small"
-            onClick={() => {
-              void handleOpenProject();
-            }}
-            title="打开工程 (Ctrl+O)"
-          >
-            打开
-          </button>
-          <button
-            className="editor-button editor-button-small editor-button-primary"
-            onClick={() => {
-              void handleSaveProject(false);
-            }}
-            title="保存工程 (Ctrl+S)；Ctrl+Shift+S 另存为"
-          >
-            保存
-          </button>
-          <button
-            className="editor-button editor-button-small"
-            onClick={undoDocument}
-            disabled={history.past.length === 0}
-            title="撤销 (Ctrl+Z)"
-          >
-            撤销
-          </button>
-          <button
-            className="editor-button editor-button-small"
-            onClick={redoDocument}
-            disabled={history.future.length === 0}
-            title="重做 (Ctrl+Y / Ctrl+Shift+Z)"
-          >
-            重做
-          </button>
-          <span className="editor-file-state" title={projectPath ?? '尚未保存'}>
-            {projectLabel}
-            {dirty ? ' •' : ''}
-          </span>
         </div>
         <div className="editor-top-actions">
           <div className="editor-segment" role="group" aria-label="视图模式">
@@ -3183,7 +3985,11 @@ export default function EditorApp() {
         </section>
       </aside>
 
-      <main className={`editor-center ${consoleOpen ? 'is-console-open' : ''}`}>
+      <main
+        className={`editor-center ${consoleOpen ? 'is-console-open' : ''} ${
+          consoleOpen && consoleTab === 'commands' ? 'is-commandlog-open' : ''
+        }`}
+      >
         <div className="editor-view-wrap">
           <canvas ref={canvasRef} className="editor-canvas" />
           <svg className="editor-pointer-overlay" aria-hidden="true">
@@ -3382,7 +4188,7 @@ export default function EditorApp() {
                 ? '快速命令：Enter 执行 · Tab 采用提示 · Esc 关闭'
                 : activeTool === 'point'
               ? '取点：点击空白放点；靠近曲线/辅助线会吸附 · Ctrl+点击多选对象 · 双击空格归中'
-              : '空格命令（自动使用已选对象） · 双击点连线 · 双击空格归中 · 交叉处显示交点 · 右键：2D 平移 / 3D 旋转 · Ctrl 多选对象 · Shift 多选线段 · Delete 删除 · R 重复'}
+              : '空格命令（自动使用已选对象） · 双击点连线 · 双击空格归中 · 交叉处显示交点 · 右键：2D 平移 / 3D 旋转 · Ctrl 多选对象 · Shift 多选线段 · Delete 删除 · R 重复 · Ctrl+C/V 复制粘贴 · F11 全屏预览'}
           </div>
           {!engineReady && !fatalError && (
             <div className="editor-veil">
@@ -3400,50 +4206,143 @@ export default function EditorApp() {
         {consoleOpen && (
         <section className="editor-console">
           <div className="editor-console-head">
-            <span>脚本 / 日志（多行；Space 单行快输）</span>
-            <div className="editor-console-actions">
+            <div className="editor-console-tabs" role="tablist" aria-label="脚本与命令记录">
               <button
-                className="editor-button editor-button-small"
-                onClick={() => setCommandSource(EXAMPLE_SCRIPT)}
+                className={`editor-console-tab ${consoleTab === 'script' ? 'is-active' : ''}`}
+                role="tab"
+                aria-selected={consoleTab === 'script'}
+                onClick={() => setConsoleTab('script')}
               >
-                示例
+                脚本 / 日志
               </button>
               <button
-                className="editor-button editor-button-small"
-                onClick={() => appendConsole([COMMAND_HELP])}
+                className={`editor-console-tab ${consoleTab === 'commands' ? 'is-active' : ''}`}
+                role="tab"
+                aria-selected={consoleTab === 'commands'}
+                onClick={() => setConsoleTab('commands')}
               >
-                帮助
-              </button>
-              <button className="editor-button editor-button-primary editor-button-small" onClick={handleRunCommands}>
-                运行（Ctrl+Enter）
+                命令记录（{commandLog.length}）
               </button>
             </div>
-          </div>
-          <div className="editor-console-body">
-            <textarea
-              className="editor-console-input"
-              value={commandSource}
-              spellCheck={false}
-              placeholder={'add circle radius=1.2\n# 支持 add / set / style / segstyle / chain / group / plane hinge ...'}
-              onChange={(event) => setCommandSource(event.target.value)}
-              onKeyDown={(event) => {
-                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                  event.preventDefault();
-                  handleRunCommands();
-                }
-              }}
-            />
-            <div className="editor-console-log" ref={consoleLogRef}>
-              {consoleLines.map((line, index) => (
-                <div
-                  key={`${index}-${line.slice(0, 24)}`}
-                  className={line.startsWith('错误：') ? 'is-error' : undefined}
+            {consoleTab === 'script' ? (
+              <div className="editor-console-actions">
+                <button
+                  className="editor-button editor-button-small"
+                  onClick={() => setCommandSource(EXAMPLE_SCRIPT)}
                 >
-                  {line}
-                </div>
-              ))}
-            </div>
+                  示例
+                </button>
+                <button
+                  className="editor-button editor-button-small"
+                  onClick={() => appendConsole([COMMAND_HELP])}
+                >
+                  帮助
+                </button>
+                <button className="editor-button editor-button-primary editor-button-small" onClick={handleRunCommands}>
+                  运行（Ctrl+Enter）
+                </button>
+              </div>
+            ) : (
+              <div className="editor-console-actions">
+                <button
+                  className="editor-button editor-button-small"
+                  onClick={copyReplayScriptForPlane}
+                  title="生成当前平面的自包含回放命令并复制到系统剪贴板；可在另一个平面运行"
+                >
+                  复制本面命令
+                </button>
+                <button
+                  className="editor-button editor-button-small"
+                  onClick={copyReplayScriptForSelection}
+                  disabled={selectedObjectIds.length === 0}
+                  title="生成选中对象（含依赖和组）的自包含回放命令并复制"
+                >
+                  复制选中命令
+                </button>
+                <button
+                  className="editor-button editor-button-small"
+                  onClick={copyHistoryForActivePlane}
+                  title="复制当前平面已成功命令的原始记录（含选择上下文）"
+                >
+                  复制本面历史
+                </button>
+                <button
+                  className="editor-button editor-button-small"
+                  onClick={() => setCommandLog([])}
+                  title="清空命令记录（不会撤销文档修改）"
+                >
+                  清空
+                </button>
+              </div>
+            )}
           </div>
+          {consoleTab === 'script' ? (
+            <div className="editor-console-body">
+              <textarea
+                className="editor-console-input"
+                value={commandSource}
+                spellCheck={false}
+                placeholder={'add circle radius=1.2\n# 支持 add / set / style / segstyle / chain / group / plane hinge ...'}
+                onChange={(event) => setCommandSource(event.target.value)}
+                onKeyDown={(event) => {
+                  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                    event.preventDefault();
+                    handleRunCommands();
+                  }
+                }}
+              />
+              <div className="editor-console-log" ref={consoleLogRef}>
+                {consoleLines.map((line, index) => (
+                  <div
+                    key={`${index}-${line.slice(0, 24)}`}
+                    className={line.startsWith('错误：') ? 'is-error' : undefined}
+                  >
+                    {line}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="editor-commandlog" ref={commandLogRef}>
+              {commandLog.length === 0 ? (
+                <p className="editor-empty">
+                  尚无成功命令记录。执行快速命令、按钮操作或复制/粘贴后，这里会记录成功的命令；可复制本面/选中对象的自包含回放命令。
+                </p>
+              ) : (
+                commandLog.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`editor-commandlog-entry ${
+                      entry.planeId === activePlaneId ? 'is-current' : ''
+                    }`}
+                  >
+                    <div className="editor-commandlog-entry-head">
+                      <span className="editor-commandlog-check">✓</span>
+                      <span className="editor-commandlog-plane">
+                        {document.planes.find((plane) => plane.id === entry.planeId)?.name ??
+                          entry.planeName}
+                      </span>
+                      {entry.summary && (
+                        <span className="editor-commandlog-summary">{entry.summary}</span>
+                      )}
+                      <button
+                        className="editor-button editor-button-small"
+                        onClick={() => copyCommandText(entry.commands)}
+                      >
+                        复制
+                      </button>
+                      <small>
+                        {new Date(entry.timestamp).toLocaleTimeString('zh-CN', {
+                          hour12: false,
+                        })}
+                      </small>
+                    </div>
+                    <pre>{entry.commands}</pre>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </section>
         )}
       </main>
@@ -3644,6 +4543,15 @@ export default function EditorApp() {
           </section>
         )}
       </aside>
+      {fullscreenPreview && (
+        <div
+          className="editor-fullscreen-overlay"
+          onClick={() => exitFullscreenPreview()}
+          title="点击退出全屏预览"
+        >
+          <div className="editor-fullscreen-hint">全屏预览 · 点击或按 Esc / F11 退出</div>
+        </div>
+      )}
     </div>
   );
 }

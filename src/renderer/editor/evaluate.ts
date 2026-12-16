@@ -33,6 +33,8 @@ import type {
   SelectedStroke,
 } from './model';
 import { getPlaneFrame, localPointToWorld } from './planeFrame';
+import { computePlaneIntersectionSegments } from './planeIntersections';
+import type { PlaneIntersectionSegment } from './planeIntersections';
 import { colorToEmission, resolveStrokeStyle } from './style';
 
 export interface EditorEvaluateOptions {
@@ -55,6 +57,8 @@ interface PlaneEvaluation {
 const PLANE_GUIDE_HALF = 2.0;
 const DEG_TO_RAD = Math.PI / 180;
 const INFINITE_LINE_EXTENT = 32;
+/** Purple used for every editing-only guide stroke (guide objects and toggled lines). */
+const GUIDE_COLOR = '#b26bff';
 const POINT_LIKE_TYPES = new Set([
   'point',
   'intersectionPoint',
@@ -79,6 +83,9 @@ const UNSPLITTABLE_TYPES = new Set([
   'geoCentralMirrorPoint',
   'geoRotatePoint',
   'geoRotationalSymmetryPoint',
+  // Auto plane-intersection lines stay a single selectable stroke even when
+  // point objects happen to lie on them.
+  'planeIntersection',
 ]);
 
 function numericParam(object: EditorObject, key: string, fallback: number): number {
@@ -168,7 +175,7 @@ function emitStroke(
   const emission =
     color ??
     (guide
-      ? colorToEmission('#4f8fd6', 0.84)
+      ? colorToEmission(GUIDE_COLOR, 0.84)
       : colorToEmission(style.color, style.opacity));
   const width = widthOverride ?? (guide ? 0.58 : style.width);
   const glow = color || guide ? 0 : Math.max(0, Math.min(1, style.glow));
@@ -308,6 +315,7 @@ function evaluatePlane(
   errors: string[],
   activePlaneId: string,
   includeGuides: boolean,
+  planeIntersectionSegments: ReadonlyMap<string, PlaneIntersectionSegment>,
 ): { evaluation: PlaneEvaluation; strokeCount: number } {
   const frame = getPlaneFrame(plane);
   const strokesById = new Map<string, LocalStroke[]>();
@@ -955,6 +963,21 @@ function evaluatePlane(
           typeof object.params.mode === 'string' ? object.params.mode : 'polygon',
           numericParam(object, 'step', 2),
         );
+      } else if (object.type === 'planeIntersection') {
+        // Automatic plane-intersection lines are resolved from the full
+        // document before per-plane evaluation. A missing segment means the
+        // referenced planes are parallel/coincident or no longer exist, so
+        // render no stroke and report no error.
+        const segment = planeIntersectionSegments.get(object.id);
+        if (segment) {
+          rawStrokes = [
+            {
+              id: 0,
+              points: [segment[0], segment[1]],
+              closed: false,
+            },
+          ];
+        }
       } else {
         rawStrokes = buildPrimitiveStrokes(object);
         if (object.type === 'point') {
@@ -1109,6 +1132,9 @@ export function evaluateEditorDocument(
     options.mode === '2d'
       ? document.planes.filter((plane) => plane.id === options.activePlaneId)
       : document.planes;
+  // Intersection lines depend on two planes, so resolve them from the full
+  // document once; 2D mode still renders only the active plane below.
+  const planeIntersectionSegments = computePlaneIntersectionSegments(document);
   const planeEvaluations = new Map<string, PlaneEvaluation>();
   let strokeCount = 0;
 
@@ -1120,6 +1146,7 @@ export function evaluateEditorDocument(
       errors,
       options.activePlaneId,
       includeGuides,
+      planeIntersectionSegments,
     );
     planeEvaluations.set(plane.id, evaluation);
     strokeCount += planeStrokeCount;
