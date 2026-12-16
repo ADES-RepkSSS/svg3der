@@ -1,0 +1,442 @@
+{
+  "schemaVersion": 1,
+  "kind": "svg3der-capacity-sweep",
+  "createdAt": "2026-12-16T03:17:33.900Z",
+  "runtime": {
+    "app": {
+      "appVersion": "0.1.0",
+      "electron": "38.8.6",
+      "chrome": "140.0.7339.249",
+      "node": "22.22.0",
+      "platform": "win32 x64",
+      "primaryDisplay": {
+        "width": 1280,
+        "height": 800,
+        "scaleFactor": 2,
+        "refreshRate": 60
+      },
+      "gpuDevices": [
+        {
+          "name": "Intel(R) Graphics",
+          "active": false,
+          "vendorId": 32902,
+          "deviceId": 32103,
+          "driverVersion": "32.0.101.8860"
+        },
+        {
+          "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "active": true,
+          "vendorId": 4318,
+          "deviceId": 11609,
+          "driverVersion": "32.0.16.1771"
+        },
+        {
+          "name": "Microsoft Basic Render Driver",
+          "active": false,
+          "vendorId": 5140,
+          "deviceId": 140,
+          "driverVersion": "10.0.26100.10248"
+        }
+      ],
+      "activeGpu": "NVIDIA GeForce RTX 5060 Laptop GPU"
+    },
+    "gpu": {
+      "vendor": "nvidia",
+      "architecture": "blackwell",
+      "device": "",
+      "description": "",
+      "fallbackAdapter": false,
+      "canvasFormat": "bgra8unorm",
+      "features": [
+        "core-features-and-limits"
+      ]
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) svg3der/0.1.0 Chrome/140.0.7339.249 Electron/38.8.6 Safari/537.36",
+    "hardwareConcurrency": 18,
+    "display": {
+      "cssWidth": 1280,
+      "cssHeight": 800,
+      "devicePixelRatio": 2
+    },
+    "jsHeap": {
+      "usedMb": 9.5,
+      "totalMb": 9.5,
+      "limitMb": 3585.8
+    }
+  },
+  "settings": {
+    "width": 2560,
+    "height": 1600,
+    "mode": "3d",
+    "bloom": true,
+    "dynamicRebuild": true,
+    "phaseCycleFrames": 120,
+    "frameBudgetTargetHz": 60,
+    "frameBudgetMs": 16.667,
+    "frameLimitFlags": "Electron frame-rate and vsync switches were applied at startup; offscreen loops are unthrottled regardless.",
+    "targets": [
+      25000,
+      50000,
+      100000,
+      200000,
+      250000,
+      300000,
+      400000,
+      800000
+    ]
+  },
+  "notes": [
+    "Offscreen render at 2560x1600 with bloom enabled; no presentation and no vsync/refresh cap.",
+    "Every frame rebuilds the complete capacity sigil on the CPU and uploads it before rendering.",
+    "The 3D camera also moves slowly; geometry regeneration is the dominant animation.",
+    "Every ring, chord and spiral endpoint is phase-dependent; the phase advances by 1/120 of a full cycle per frame.",
+    "totalWallMs includes CPU work, command submission and a final GPU queue drain. CPU fields measure JS-side work only.",
+    "These are upper-bound throughput numbers, not a promise of on-screen presentation above the display refresh rate."
+  ],
+  "cases": [
+    {
+      "id": "capacity-25000",
+      "targetLines": 25000,
+      "actualLineInstances": 25000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 60.3,
+      "wallMsPerFrame": 1.508,
+      "throughputFps": 663.3,
+      "cpuFrame": {
+        "avgMs": 1.435,
+        "p50Ms": 1.3,
+        "p95Ms": 2,
+        "p99Ms": 2.1,
+        "maxMs": 2.1
+      },
+      "cpuBuild": {
+        "avgMs": 1.31,
+        "p50Ms": 1.3,
+        "p95Ms": 1.8,
+        "p99Ms": 1.9,
+        "maxMs": 1.9
+      },
+      "cpuUpload": {
+        "avgMs": 0.075,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "cpuEncode": {
+        "avgMs": 0.05,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 15.159,
+      "within60Budget": true
+    },
+    {
+      "id": "capacity-50000",
+      "targetLines": 50000,
+      "actualLineInstances": 50000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 117.1,
+      "wallMsPerFrame": 2.927,
+      "throughputFps": 341.6,
+      "cpuFrame": {
+        "avgMs": 2.845,
+        "p50Ms": 2.7,
+        "p95Ms": 4,
+        "p99Ms": 4.1,
+        "maxMs": 4.1
+      },
+      "cpuBuild": {
+        "avgMs": 2.578,
+        "p50Ms": 2.5,
+        "p95Ms": 3.4,
+        "p99Ms": 3.7,
+        "maxMs": 3.7
+      },
+      "cpuUpload": {
+        "avgMs": 0.177,
+        "p50Ms": 0.2,
+        "p95Ms": 0.3,
+        "p99Ms": 0.4,
+        "maxMs": 0.4
+      },
+      "cpuEncode": {
+        "avgMs": 0.09,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 13.739,
+      "within60Budget": true
+    },
+    {
+      "id": "capacity-100000",
+      "targetLines": 100000,
+      "actualLineInstances": 100000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 227.9,
+      "wallMsPerFrame": 5.698,
+      "throughputFps": 175.5,
+      "cpuFrame": {
+        "avgMs": 5.442,
+        "p50Ms": 5.4,
+        "p95Ms": 7.1,
+        "p99Ms": 7.3,
+        "maxMs": 7.3
+      },
+      "cpuBuild": {
+        "avgMs": 5.005,
+        "p50Ms": 4.9,
+        "p95Ms": 6.6,
+        "p99Ms": 6.8,
+        "maxMs": 6.8
+      },
+      "cpuUpload": {
+        "avgMs": 0.365,
+        "p50Ms": 0.4,
+        "p95Ms": 0.5,
+        "p99Ms": 0.5,
+        "maxMs": 0.5
+      },
+      "cpuEncode": {
+        "avgMs": 0.072,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 10.969,
+      "within60Budget": true
+    },
+    {
+      "id": "capacity-200000",
+      "targetLines": 200000,
+      "actualLineInstances": 200000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 499.3,
+      "wallMsPerFrame": 12.482,
+      "throughputFps": 80.1,
+      "cpuFrame": {
+        "avgMs": 12.222,
+        "p50Ms": 12.3,
+        "p95Ms": 14.1,
+        "p99Ms": 14.4,
+        "maxMs": 14.4
+      },
+      "cpuBuild": {
+        "avgMs": 11.23,
+        "p50Ms": 11.3,
+        "p95Ms": 12.9,
+        "p99Ms": 12.9,
+        "maxMs": 12.9
+      },
+      "cpuUpload": {
+        "avgMs": 0.845,
+        "p50Ms": 0.8,
+        "p95Ms": 1.2,
+        "p99Ms": 1.3,
+        "maxMs": 1.3
+      },
+      "cpuEncode": {
+        "avgMs": 0.147,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.3,
+        "maxMs": 0.3
+      },
+      "headroomAt60Ms": 4.184,
+      "within60Budget": true
+    },
+    {
+      "id": "capacity-250000",
+      "targetLines": 250000,
+      "actualLineInstances": 250000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 551.7,
+      "wallMsPerFrame": 13.792,
+      "throughputFps": 72.5,
+      "cpuFrame": {
+        "avgMs": 13.487,
+        "p50Ms": 12.9,
+        "p95Ms": 17.4,
+        "p99Ms": 17.6,
+        "maxMs": 17.6
+      },
+      "cpuBuild": {
+        "avgMs": 12.425,
+        "p50Ms": 11.9,
+        "p95Ms": 16,
+        "p99Ms": 16.2,
+        "maxMs": 16.2
+      },
+      "cpuUpload": {
+        "avgMs": 0.953,
+        "p50Ms": 0.9,
+        "p95Ms": 1.5,
+        "p99Ms": 1.5,
+        "maxMs": 1.5
+      },
+      "cpuEncode": {
+        "avgMs": 0.11,
+        "p50Ms": 0.1,
+        "p95Ms": 0.3,
+        "p99Ms": 0.3,
+        "maxMs": 0.3
+      },
+      "headroomAt60Ms": 2.874,
+      "within60Budget": true
+    },
+    {
+      "id": "capacity-300000",
+      "targetLines": 300000,
+      "actualLineInstances": 300000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 677.5,
+      "wallMsPerFrame": 16.938,
+      "throughputFps": 59,
+      "cpuFrame": {
+        "avgMs": 16.555,
+        "p50Ms": 16.1,
+        "p95Ms": 20.7,
+        "p99Ms": 21.3,
+        "maxMs": 21.3
+      },
+      "cpuBuild": {
+        "avgMs": 15.137,
+        "p50Ms": 14.7,
+        "p95Ms": 19.1,
+        "p99Ms": 19.5,
+        "maxMs": 19.5
+      },
+      "cpuUpload": {
+        "avgMs": 1.265,
+        "p50Ms": 1.3,
+        "p95Ms": 1.6,
+        "p99Ms": 1.7,
+        "maxMs": 1.7
+      },
+      "cpuEncode": {
+        "avgMs": 0.153,
+        "p50Ms": 0.2,
+        "p95Ms": 0.3,
+        "p99Ms": 0.3,
+        "maxMs": 0.3
+      },
+      "headroomAt60Ms": -0.271,
+      "within60Budget": false
+    },
+    {
+      "id": "capacity-400000",
+      "targetLines": 400000,
+      "actualLineInstances": 400000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 1976.8,
+      "wallMsPerFrame": 49.42,
+      "throughputFps": 20.2,
+      "cpuFrame": {
+        "avgMs": 48.75,
+        "p50Ms": 49,
+        "p95Ms": 52.9,
+        "p99Ms": 55.6,
+        "maxMs": 55.6
+      },
+      "cpuBuild": {
+        "avgMs": 24.105,
+        "p50Ms": 24.2,
+        "p95Ms": 26.1,
+        "p99Ms": 26.7,
+        "maxMs": 26.7
+      },
+      "cpuUpload": {
+        "avgMs": 24.48,
+        "p50Ms": 24.6,
+        "p95Ms": 27.8,
+        "p99Ms": 28.7,
+        "maxMs": 28.7
+      },
+      "cpuEncode": {
+        "avgMs": 0.165,
+        "p50Ms": 0.2,
+        "p95Ms": 0.3,
+        "p99Ms": 0.3,
+        "maxMs": 0.3
+      },
+      "headroomAt60Ms": -32.753,
+      "within60Budget": false
+    },
+    {
+      "id": "capacity-800000",
+      "targetLines": 800000,
+      "actualLineInstances": 800000,
+      "fillTriangles": 176,
+      "width": 2560,
+      "height": 1600,
+      "frames": 40,
+      "warmupFrames": 6,
+      "totalWallMs": 3774.7,
+      "wallMsPerFrame": 94.368,
+      "throughputFps": 10.6,
+      "cpuFrame": {
+        "avgMs": 93.145,
+        "p50Ms": 92.7,
+        "p95Ms": 99.2,
+        "p99Ms": 101.1,
+        "maxMs": 101.1
+      },
+      "cpuBuild": {
+        "avgMs": 44.338,
+        "p50Ms": 44.4,
+        "p95Ms": 48,
+        "p99Ms": 48.6,
+        "maxMs": 48.6
+      },
+      "cpuUpload": {
+        "avgMs": 48.65,
+        "p50Ms": 48.8,
+        "p95Ms": 52.7,
+        "p99Ms": 54.7,
+        "maxMs": 54.7
+      },
+      "cpuEncode": {
+        "avgMs": 0.158,
+        "p50Ms": 0.2,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": -77.701,
+      "within60Budget": false
+    }
+  ]
+}

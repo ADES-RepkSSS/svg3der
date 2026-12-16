@@ -1,0 +1,425 @@
+{
+  "schemaVersion": 1,
+  "kind": "svg3der-render-benchmark",
+  "createdAt": "2026-12-16T03:17:56.114Z",
+  "runtime": {
+    "app": {
+      "appVersion": "0.1.0",
+      "electron": "38.8.6",
+      "chrome": "140.0.7339.249",
+      "node": "22.22.0",
+      "platform": "win32 x64",
+      "primaryDisplay": {
+        "width": 1280,
+        "height": 800,
+        "scaleFactor": 2,
+        "refreshRate": 60
+      },
+      "gpuDevices": [
+        {
+          "name": "Intel(R) Graphics",
+          "active": false,
+          "vendorId": 32902,
+          "deviceId": 32103,
+          "driverVersion": "32.0.101.8860"
+        },
+        {
+          "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "active": true,
+          "vendorId": 4318,
+          "deviceId": 11609,
+          "driverVersion": "32.0.16.1771"
+        },
+        {
+          "name": "Microsoft Basic Render Driver",
+          "active": false,
+          "vendorId": 5140,
+          "deviceId": 140,
+          "driverVersion": "10.0.26100.10248"
+        }
+      ],
+      "activeGpu": "NVIDIA GeForce RTX 5060 Laptop GPU"
+    },
+    "gpu": {
+      "vendor": "nvidia",
+      "architecture": "blackwell",
+      "device": "",
+      "description": "",
+      "fallbackAdapter": false,
+      "canvasFormat": "bgra8unorm",
+      "features": [
+        "core-features-and-limits"
+      ]
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) svg3der/0.1.0 Chrome/140.0.7339.249 Electron/38.8.6 Safari/537.36",
+    "hardwareConcurrency": 18,
+    "display": {
+      "cssWidth": 1280,
+      "cssHeight": 800,
+      "devicePixelRatio": 2
+    },
+    "jsHeap": {
+      "usedMb": 9.5,
+      "totalMb": 9.5,
+      "limitMb": 3585.8
+    }
+  },
+  "target": {
+    "width": 2560,
+    "height": 1600,
+    "refreshTargetHz": 60,
+    "frameBudgetMs": 16.667
+  },
+  "measurement": {
+    "mode": "offscreen-throughput",
+    "presentation": "not presented; no vsync or refresh cap",
+    "warmupNote": "Warm-up frames are drained before timing starts.",
+    "totalWallNote": "totalWallMs includes the measured loop, command submission, and a final GPU queue drain. CPU fields measure JS-side work; GPU execution is captured by totalWallMs.",
+    "source": "geometry rebuilt on the CPU or cached before the loop as specified per case",
+    "frameLimitFlags": "Electron frame-rate and vsync switches were applied at startup; on-screen cases still depend on the host display/compositor cadence."
+  },
+  "cases": [
+    {
+      "id": "3d-orbit-bloom",
+      "label": "3D 环绕 · 辉光",
+      "preset": "standard",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 180,
+      "warmupFrames": 24,
+      "totalWallMs": 59.3,
+      "wallMsPerFrame": 0.329,
+      "throughputFps": 3035.4,
+      "cpuFrame": {
+        "avgMs": 0.049,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.049,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 16.337
+    },
+    {
+      "id": "3d-orbit-no-bloom",
+      "label": "3D 环绕 · 关闭辉光",
+      "preset": "standard",
+      "mode": "3d",
+      "bloom": false,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 180,
+      "warmupFrames": 24,
+      "totalWallMs": 38.5,
+      "wallMsPerFrame": 0.214,
+      "throughputFps": 4675.3,
+      "cpuFrame": {
+        "avgMs": 0.05,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "p99Ms": 0.5,
+        "maxMs": 0.5
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.05,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "p99Ms": 0.5,
+        "maxMs": 0.5
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 3,
+      "headroomAt60Ms": 16.453
+    },
+    {
+      "id": "3d-topology-bloom",
+      "label": "3D 拓扑重构 · 辉光",
+      "preset": "standard",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 120,
+      "warmupFrames": 24,
+      "totalWallMs": 53.7,
+      "wallMsPerFrame": 0.448,
+      "throughputFps": 2234.6,
+      "cpuFrame": {
+        "avgMs": 0.414,
+        "p50Ms": 0.4,
+        "p95Ms": 0.8,
+        "p99Ms": 1,
+        "maxMs": 1.4
+      },
+      "cpuBuild": {
+        "avgMs": 0.315,
+        "p50Ms": 0.3,
+        "p95Ms": 0.5,
+        "p99Ms": 0.7,
+        "maxMs": 0.8
+      },
+      "cpuUpload": {
+        "avgMs": 0.037,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "p99Ms": 0.4,
+        "maxMs": 0.8
+      },
+      "cpuEncode": {
+        "avgMs": 0.063,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.3
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 16.219
+    },
+    {
+      "id": "2d-plan-no-bloom",
+      "label": "2D 平面 · 关闭辉光",
+      "preset": "standard",
+      "mode": "2d",
+      "bloom": false,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 180,
+      "warmupFrames": 24,
+      "totalWallMs": 44.9,
+      "wallMsPerFrame": 0.249,
+      "throughputFps": 4008.9,
+      "cpuFrame": {
+        "avgMs": 0.017,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.3
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.017,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.3
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 3,
+      "headroomAt60Ms": 16.417
+    },
+    {
+      "id": "stress-3d-orbit-bloom",
+      "label": "压力场景 · 3D 环绕 · 辉光",
+      "preset": "stress",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 120,
+      "warmupFrames": 24,
+      "totalWallMs": 78.9,
+      "wallMsPerFrame": 0.657,
+      "throughputFps": 1520.9,
+      "cpuFrame": {
+        "avgMs": 0.046,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.046,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "geometry": {
+        "lineSegments": 10062,
+        "fillTriangles": 1200,
+        "fillVertices": 3600
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 16.009
+    },
+    {
+      "id": "stress-3d-topology-bloom",
+      "label": "压力场景 · 拓扑重构 · 辉光",
+      "preset": "stress",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 90,
+      "warmupFrames": 16,
+      "totalWallMs": 64.6,
+      "wallMsPerFrame": 0.718,
+      "throughputFps": 1393.2,
+      "cpuFrame": {
+        "avgMs": 0.688,
+        "p50Ms": 0.6,
+        "p95Ms": 1,
+        "p99Ms": 1.5,
+        "maxMs": 1.5
+      },
+      "cpuBuild": {
+        "avgMs": 0.592,
+        "p50Ms": 0.6,
+        "p95Ms": 0.8,
+        "p99Ms": 1.2,
+        "maxMs": 1.2
+      },
+      "cpuUpload": {
+        "avgMs": 0.044,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "cpuEncode": {
+        "avgMs": 0.051,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "geometry": {
+        "lineSegments": 10062,
+        "fillTriangles": 1200,
+        "fillVertices": 3600
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 15.949
+    }
+  ],
+  "presented": {
+    "note": "Presentation cases use requestAnimationFrame and include canvas presentation; with the frame-limit switches active, averageFps reflects unconstrained rAF callback cadence and can run ahead of the GPU. drainInclusiveFps divides submitted frames by elapsed time including the final GPU queue drain and is the safer canvas-path throughput figure. Offscreen cases remain the primary unconstrained ceiling.",
+    "canvas": {
+      "width": 2560,
+      "height": 1600
+    },
+    "rafBaseline": {
+      "note": "Idle requestAnimationFrame callback cadence with no scene rendering. Chromium may idle-throttle an idle callback loop even when frame-limit switches are active, so use this as a diagnostic only; loaded canvas-path and offscreen cases are the headroom figures.",
+      "frames": 85,
+      "durationMs": 1516.6,
+      "averageFps": 56,
+      "p50FrameMs": 17.8,
+      "p95FrameMs": 18.5,
+      "p99FrameMs": 22
+    },
+    "cases": [
+      {
+        "id": "presented-3d-orbit-bloom",
+        "label": "画布路径 3D 环绕 · 辉光",
+        "preset": "standard",
+        "mode": "3d",
+        "bloom": true,
+        "topologyRebuild": false,
+        "canvasWidth": 2560,
+        "canvasHeight": 1600,
+        "windowCssWidth": 1280,
+        "windowCssHeight": 800,
+        "frames": 6914,
+        "durationMs": 2599.8,
+        "averageFps": 2659.4,
+        "drainInclusiveFps": 2488.4,
+        "p50FrameMs": 0.4,
+        "p95FrameMs": 0.6,
+        "p99FrameMs": 0.9,
+        "low1PercentFps": 1111.1,
+        "geometry": {
+          "lineSegments": 4958,
+          "fillTriangles": 512
+        }
+      },
+      {
+        "id": "presented-3d-topology-bloom",
+        "label": "画布路径 3D 拓扑重构 · 辉光",
+        "preset": "standard",
+        "mode": "3d",
+        "bloom": true,
+        "topologyRebuild": true,
+        "canvasWidth": 2560,
+        "canvasHeight": 1600,
+        "windowCssWidth": 1280,
+        "windowCssHeight": 800,
+        "frames": 2857,
+        "durationMs": 2204.8,
+        "averageFps": 1295.8,
+        "drainInclusiveFps": 1294.8,
+        "p50FrameMs": 0.7,
+        "p95FrameMs": 1,
+        "p99FrameMs": 1.4,
+        "low1PercentFps": 714.3,
+        "geometry": {
+          "lineSegments": 4958,
+          "fillTriangles": 512
+        }
+      },
+      {
+        "id": "presented-2d-plan-no-bloom",
+        "label": "画布路径 2D 平面 · 关闭辉光",
+        "preset": "standard",
+        "mode": "2d",
+        "bloom": false,
+        "topologyRebuild": false,
+        "canvasWidth": 2560,
+        "canvasHeight": 1600,
+        "windowCssWidth": 1280,
+        "windowCssHeight": 800,
+        "frames": 7825,
+        "durationMs": 2203.8,
+        "averageFps": 3550.7,
+        "drainInclusiveFps": 3355.9,
+        "p50FrameMs": 0.3,
+        "p95FrameMs": 0.4,
+        "p99FrameMs": 0.6,
+        "low1PercentFps": 1666.7,
+        "geometry": {
+          "lineSegments": 4958,
+          "fillTriangles": 512
+        }
+      }
+    ]
+  }
+}

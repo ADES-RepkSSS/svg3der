@@ -1,0 +1,46 @@
+{
+  "name": "svg3der",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SVG3DER — a procedural, dynamic 3D magic-circle editor and renderer.",
+  "license": "MIT",
+  "author": "ADES-RepkSSS",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ADES-RepkSSS/svg3der.git"
+  },
+  "homepage": "https://github.com/ADES-RepkSSS/svg3der#readme",
+  "bugs": {
+    "url": "https://github.com/ADES-RepkSSS/svg3der/issues"
+  },
+  "main": "dist-electron/main/main.js",
+  "scripts": {
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "pnpm build:renderer && pnpm build:electron",
+    "start": "node scripts/launch-electron.mjs",
+    "benchmark": "pnpm build && node scripts/launch-electron.mjs --benchmark --fullscreen",
+    "benchmark:capacity": "pnpm build && node scripts/launch-electron.mjs --capacity --fullscreen",
+    "benchmark:samples": "pnpm build && node scripts/launch-electron.mjs --samples --fullscreen",
+    "benchmark:interaction": "pnpm build && node scripts/launch-electron.mjs --interaction --fullscreen",
+    "screenshot": "pnpm build && node scripts/launch-electron.mjs --still --fullscreen --screenshot=artifacts/preview-final.png --screenshot-delay=4000",
+    "screenshot:editor": "pnpm build && node scripts/launch-electron.mjs --screenshot=artifacts/editor.png --screenshot-delay=5000",
+    "test:editor": "node scripts/test-editor.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
+  },
+  "dependencies": {
+    "gl-matrix": "^3.4.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@webgpu/types": "^0.1.74",
+    "electron": "38.8.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3"
+  }
+}

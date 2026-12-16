@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 1,
+  "kind": "svg3der-render-benchmark",
+  "createdAt": "2026-12-16T02:54:50.678Z",
+  "runtime": {
+    "app": {
+      "appVersion": "0.1.0",
+      "electron": "38.8.6",
+      "chrome": "140.0.7339.249",
+      "node": "22.22.0",
+      "platform": "win32 x64",
+      "primaryDisplay": {
+        "width": 1280,
+        "height": 800,
+        "scaleFactor": 2
+      }
+    },
+    "gpu": {
+      "vendor": "nvidia",
+      "architecture": "blackwell",
+      "device": "",
+      "description": "",
+      "fallbackAdapter": false,
+      "canvasFormat": "bgra8unorm",
+      "features": [
+        "core-features-and-limits"
+      ]
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) svg3der/0.1.0 Chrome/140.0.7339.249 Electron/38.8.6 Safari/537.36",
+    "hardwareConcurrency": 18,
+    "display": {
+      "cssWidth": 1268,
+      "cssHeight": 766,
+      "devicePixelRatio": 2
+    },
+    "jsHeap": {
+      "usedMb": 9.5,
+      "totalMb": 10.7,
+      "limitMb": 3585.8
+    }
+  },
+  "target": {
+    "width": 2560,
+    "height": 1600,
+    "refreshTargetHz": 60,
+    "frameBudgetMs": 16.667
+  },
+  "measurement": {
+    "mode": "offscreen-throughput",
+    "presentation": "not presented; no vsync or refresh cap",
+    "warmupNote": "Warm-up frames are drained before timing starts.",
+    "totalWallNote": "totalWallMs includes the measured loop, command submission, and a final GPU queue drain. CPU fields exclude the GPU wait.",
+    "source": "geometry rebuilt on the CPU or cached before the loop as specified per case"
+  },
+  "cases": [
+    {
+      "id": "3d-orbit-bloom",
+      "label": "3D 环绕 · 辉光",
+      "preset": "standard",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 180,
+      "warmupFrames": 24,
+      "totalWallMs": 72.6,
+      "wallMsPerFrame": 0.403,
+      "throughputFps": 2479.3,
+      "cpuFrame": {
+        "avgMs": 0.061,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "maxMs": 0.3
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.061,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "maxMs": 0.3
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 16.263
+    },
+    {
+      "id": "3d-orbit-no-bloom",
+      "label": "3D 环绕 · 关闭辉光",
+      "preset": "standard",
+      "mode": "3d",
+      "bloom": false,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 180,
+      "warmupFrames": 24,
+      "totalWallMs": 45.4,
+      "wallMsPerFrame": 0.252,
+      "throughputFps": 3964.8,
+      "cpuFrame": {
+        "avgMs": 0.028,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "maxMs": 0.3
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.028,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "maxMs": 0.3
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 3,
+      "headroomAt60Ms": 16.414
+    },
+    {
+      "id": "3d-topology-bloom",
+      "label": "3D 拓扑重构 · 辉光",
+      "preset": "standard",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 120,
+      "warmupFrames": 24,
+      "totalWallMs": 51.2,
+      "wallMsPerFrame": 0.427,
+      "throughputFps": 2343.8,
+      "cpuFrame": {
+        "avgMs": 0.375,
+        "p50Ms": 0.4,
+        "p95Ms": 0.6,
+        "maxMs": 0.8
+      },
+      "cpuBuild": {
+        "avgMs": 0.312,
+        "p50Ms": 0.3,
+        "p95Ms": 0.5,
+        "maxMs": 0.7
+      },
+      "cpuUpload": {
+        "avgMs": 0.019,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "maxMs": 0.2
+      },
+      "cpuEncode": {
+        "avgMs": 0.044,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "maxMs": 0.2
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 16.24
+    },
+    {
+      "id": "2d-plan-no-bloom",
+      "label": "2D 平面 · 关闭辉光",
+      "preset": "standard",
+      "mode": "2d",
+      "bloom": false,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 180,
+      "warmupFrames": 24,
+      "totalWallMs": 49,
+      "wallMsPerFrame": 0.272,
+      "throughputFps": 3673.5,
+      "cpuFrame": {
+        "avgMs": 0.017,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "maxMs": 0.1
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.017,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "maxMs": 0.1
+      },
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512,
+        "fillVertices": 1536
+      },
+      "drawCalls": 3,
+      "headroomAt60Ms": 16.394
+    },
+    {
+      "id": "stress-3d-orbit-bloom",
+      "label": "压力场景 · 3D 环绕 · 辉光",
+      "preset": "stress",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 120,
+      "warmupFrames": 24,
+      "totalWallMs": 88,
+      "wallMsPerFrame": 0.733,
+      "throughputFps": 1363.6,
+      "cpuFrame": {
+        "avgMs": 0.052,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.052,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "geometry": {
+        "lineSegments": 10062,
+        "fillTriangles": 1200,
+        "fillVertices": 3600
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 15.933
+    },
+    {
+      "id": "stress-3d-topology-bloom",
+      "label": "压力场景 · 拓扑重构 · 辉光",
+      "preset": "stress",
+      "mode": "3d",
+      "bloom": true,
+      "topologyRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 90,
+      "warmupFrames": 16,
+      "totalWallMs": 69.8,
+      "wallMsPerFrame": 0.776,
+      "throughputFps": 1289.4,
+      "cpuFrame": {
+        "avgMs": 0.697,
+        "p50Ms": 0.7,
+        "p95Ms": 0.9,
+        "maxMs": 1.2
+      },
+      "cpuBuild": {
+        "avgMs": 0.608,
+        "p50Ms": 0.6,
+        "p95Ms": 0.7,
+        "maxMs": 1.2
+      },
+      "cpuUpload": {
+        "avgMs": 0.03,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "maxMs": 0.1
+      },
+      "cpuEncode": {
+        "avgMs": 0.059,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "geometry": {
+        "lineSegments": 10062,
+        "fillTriangles": 1200,
+        "fillVertices": 3600
+      },
+      "drawCalls": 12,
+      "headroomAt60Ms": 15.891
+    }
+  ]
+}

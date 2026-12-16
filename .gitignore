@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-electron/
+*.log
+*-out.log
+*-err.log
+.DS_Store
+artifacts/editor-save-test.json

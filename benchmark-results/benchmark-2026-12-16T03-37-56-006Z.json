@@ -1,0 +1,270 @@
+{
+  "schemaVersion": 1,
+  "kind": "svg3der-scene-samples",
+  "createdAt": "2026-12-16T03:37:56.004Z",
+  "runtime": {
+    "app": {
+      "appVersion": "0.1.0",
+      "electron": "38.8.6",
+      "chrome": "140.0.7339.249",
+      "node": "22.22.0",
+      "platform": "win32 x64",
+      "primaryDisplay": {
+        "width": 1280,
+        "height": 800,
+        "scaleFactor": 2,
+        "refreshRate": 60
+      },
+      "gpuDevices": [
+        {
+          "name": "Intel(R) Graphics",
+          "active": false,
+          "vendorId": 32902,
+          "deviceId": 32103,
+          "driverVersion": "32.0.101.8860"
+        },
+        {
+          "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "active": true,
+          "vendorId": 4318,
+          "deviceId": 11609,
+          "driverVersion": "32.0.16.1771"
+        },
+        {
+          "name": "Microsoft Basic Render Driver",
+          "active": false,
+          "vendorId": 5140,
+          "deviceId": 140,
+          "driverVersion": "10.0.26100.10248"
+        }
+      ],
+      "activeGpu": "NVIDIA GeForce RTX 5060 Laptop GPU"
+    },
+    "gpu": {
+      "vendor": "nvidia",
+      "architecture": "blackwell",
+      "device": "",
+      "description": "",
+      "fallbackAdapter": false,
+      "canvasFormat": "bgra8unorm",
+      "features": [
+        "core-features-and-limits"
+      ]
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) svg3der/0.1.0 Chrome/140.0.7339.249 Electron/38.8.6 Safari/537.36",
+    "hardwareConcurrency": 18,
+    "display": {
+      "cssWidth": 1280,
+      "cssHeight": 800,
+      "devicePixelRatio": 2
+    },
+    "jsHeap": {
+      "usedMb": 9.5,
+      "totalMb": 9.5,
+      "limitMb": 3585.8
+    }
+  },
+  "settings": {
+    "width": 2560,
+    "height": 1600,
+    "mode": "3d",
+    "bloom": true,
+    "phaseCycleFrames": 96,
+    "frameBudgetTargetHz": 60,
+    "frameBudgetMs": 16.667,
+    "frameLimitFlags": "Electron frame-rate and vsync switches were applied at startup; offscreen loops are unthrottled regardless."
+  },
+  "notes": [
+    "Offscreen render at 2560x1600 with bloom enabled; no presentation and no vsync/refresh cap.",
+    "Cached cases build the scene once and move the camera; dynamic cases rebuild all curves/planes every frame.",
+    "Heart scene: polar heart outline, dynamic holes (5 to 7), tangent magic-circle subplanes, circle arcs clipped by other circles, and circular arcs clipped inside/outside the heart-and-hole region.",
+    "Constellation scene: 144 magic-circle planes (48 each) fitted to a sphere, an ellipsoid of revolution and a paraboloid of revolution with nonlinear per-vertex surface mapping, linked phase/topology and moving plane centers.",
+    "totalWallMs includes CPU work, command submission and a final GPU queue drain. CPU fields measure JS-side work only."
+  ],
+  "cases": [
+    {
+      "id": "heart-cached",
+      "label": "极坐标心形·弧片段 + 洞位子平面（几何缓存）",
+      "scene": "heart",
+      "framing": "heart",
+      "dynamicRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 120,
+      "warmupFrames": 24,
+      "totalWallMs": 29,
+      "wallMsPerFrame": 0.242,
+      "throughputFps": 4137.9,
+      "cpuFrame": {
+        "avgMs": 0.055,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.3
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.055,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.3
+      },
+      "headroomAt60Ms": 16.425,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 3712,
+        "fillTriangles": 512,
+        "planeCountMin": 6,
+        "planeCountMax": 6,
+        "holeCountMin": 5,
+        "holeCountMax": 5
+      }
+    },
+    {
+      "id": "heart-dynamic",
+      "label": "极坐标心形·弧片段 + 动态洞位子平面（逐帧重建）",
+      "scene": "heart",
+      "framing": "heart",
+      "dynamicRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 120,
+      "warmupFrames": 24,
+      "totalWallMs": 74,
+      "wallMsPerFrame": 0.617,
+      "throughputFps": 1621.6,
+      "cpuFrame": {
+        "avgMs": 0.592,
+        "p50Ms": 0.6,
+        "p95Ms": 0.8,
+        "p99Ms": 1.4,
+        "maxMs": 1.5
+      },
+      "cpuBuild": {
+        "avgMs": 0.503,
+        "p50Ms": 0.5,
+        "p95Ms": 0.7,
+        "p99Ms": 0.9,
+        "maxMs": 1.1
+      },
+      "cpuUpload": {
+        "avgMs": 0.035,
+        "p50Ms": 0,
+        "p95Ms": 0.2,
+        "p99Ms": 0.4,
+        "maxMs": 0.4
+      },
+      "cpuEncode": {
+        "avgMs": 0.053,
+        "p50Ms": 0.1,
+        "p95Ms": 0.1,
+        "p99Ms": 0.1,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 16.05,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 4061,
+        "fillTriangles": 512,
+        "planeCountMin": 6,
+        "planeCountMax": 8,
+        "holeCountMin": 5,
+        "holeCountMax": 7
+      }
+    },
+    {
+      "id": "constellation-cached",
+      "label": "144 面星座 · 二次曲面贴合（几何缓存）",
+      "scene": "constellation",
+      "framing": "constellation",
+      "dynamicRebuild": false,
+      "width": 2560,
+      "height": 1600,
+      "frames": 60,
+      "warmupFrames": 16,
+      "totalWallMs": 15.1,
+      "wallMsPerFrame": 0.252,
+      "throughputFps": 3973.5,
+      "cpuFrame": {
+        "avgMs": 0.06,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "cpuBuild": null,
+      "cpuUpload": null,
+      "cpuEncode": {
+        "avgMs": 0.06,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 16.415,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 17901,
+        "fillTriangles": 0,
+        "planeCountMin": 144,
+        "planeCountMax": 144,
+        "holeCountMin": 0,
+        "holeCountMax": 0
+      }
+    },
+    {
+      "id": "constellation-dynamic",
+      "label": "144 面星座 · 二次曲面贴合（逐帧重建）",
+      "scene": "constellation",
+      "framing": "constellation",
+      "dynamicRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 60,
+      "warmupFrames": 16,
+      "totalWallMs": 109.7,
+      "wallMsPerFrame": 1.828,
+      "throughputFps": 546.9,
+      "cpuFrame": {
+        "avgMs": 1.78,
+        "p50Ms": 1.5,
+        "p95Ms": 2.8,
+        "p99Ms": 6.6,
+        "maxMs": 6.6
+      },
+      "cpuBuild": {
+        "avgMs": 1.645,
+        "p50Ms": 1.4,
+        "p95Ms": 2.6,
+        "p99Ms": 5.8,
+        "maxMs": 5.8
+      },
+      "cpuUpload": {
+        "avgMs": 0.057,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.6,
+        "maxMs": 0.6
+      },
+      "cpuEncode": {
+        "avgMs": 0.078,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.8,
+        "maxMs": 0.8
+      },
+      "headroomAt60Ms": 14.838,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 17901,
+        "fillTriangles": 0,
+        "planeCountMin": 144,
+        "planeCountMax": 144,
+        "holeCountMin": 0,
+        "holeCountMax": 0
+      }
+    }
+  ]
+}

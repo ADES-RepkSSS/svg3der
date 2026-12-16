@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 1,
+  "kind": "svg3der-interaction-suite",
+  "createdAt": "2026-12-16T03:45:03.996Z",
+  "runtime": {
+    "app": {
+      "appVersion": "0.1.0",
+      "electron": "38.8.6",
+      "chrome": "140.0.7339.249",
+      "node": "22.22.0",
+      "platform": "win32 x64",
+      "primaryDisplay": {
+        "width": 1280,
+        "height": 800,
+        "scaleFactor": 2,
+        "refreshRate": 60
+      },
+      "gpuDevices": [
+        {
+          "name": "Intel(R) Graphics",
+          "active": false,
+          "vendorId": 32902,
+          "deviceId": 32103,
+          "driverVersion": "32.0.101.8860"
+        },
+        {
+          "name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+          "active": true,
+          "vendorId": 4318,
+          "deviceId": 11609,
+          "driverVersion": "32.0.16.1771"
+        },
+        {
+          "name": "Microsoft Basic Render Driver",
+          "active": false,
+          "vendorId": 5140,
+          "deviceId": 140,
+          "driverVersion": "10.0.26100.10248"
+        }
+      ],
+      "activeGpu": "NVIDIA GeForce RTX 5060 Laptop GPU"
+    },
+    "gpu": {
+      "vendor": "nvidia",
+      "architecture": "blackwell",
+      "device": "",
+      "description": "",
+      "fallbackAdapter": false,
+      "canvasFormat": "bgra8unorm",
+      "features": [
+        "core-features-and-limits"
+      ]
+    },
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) svg3der/0.1.0 Chrome/140.0.7339.249 Electron/38.8.6 Safari/537.36",
+    "hardwareConcurrency": 18,
+    "display": {
+      "cssWidth": 1280,
+      "cssHeight": 800,
+      "devicePixelRatio": 2
+    },
+    "jsHeap": {
+      "usedMb": 9.5,
+      "totalMb": 9.5,
+      "limitMb": 3585.8
+    }
+  },
+  "settings": {
+    "width": 2560,
+    "height": 1600,
+    "mode": "dynamic-scripted-interaction",
+    "bloom": true,
+    "geometryCaching": false,
+    "phaseCycleFrames": 96,
+    "frameBudgetTargetHz": 60,
+    "frameBudgetMs": 16.667,
+    "frameLimitFlags": "Electron frame-rate and vsync switches were applied at startup; offscreen loops are unthrottled regardless."
+  },
+  "notes": [
+    "Every frame rebuilds the complete scene from scratch and uploads it; no geometry caching is used in any case.",
+    "Camera view changes are scripted at 1.15–2.5 Hz oscillatory pan/zoom/orbit rates to emulate rapid dragging and arbitrary-region zoom.",
+    "Heart case uses 2D orthographic view and physically changes its hole/plane count; other cases use 3D perspective.",
+    "Offscreen 2560x1600 rendering with bloom; no presentation or vsync cap.",
+    "View changes affect the same geometry buffers that are rebuilt every frame; this measures dynamic geometry + interaction rendering cost, not mouse-event dispatch overhead.",
+    "totalWallMs includes CPU work, command submission and a final GPU queue drain. CPU fields measure JS-side work only."
+  ],
+  "cases": [
+    {
+      "id": "heart-2d-dragzoom",
+      "label": "极坐标心形·弧片段：2D 快速拖动/缩放",
+      "scene": "heart",
+      "mode": "2d",
+      "framing": "heart",
+      "dynamicRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 90,
+      "warmupFrames": 24,
+      "totalWallMs": 58,
+      "wallMsPerFrame": 0.644,
+      "throughputFps": 1551.7,
+      "cpuFrame": {
+        "avgMs": 0.614,
+        "p50Ms": 0.6,
+        "p95Ms": 0.8,
+        "p99Ms": 1.8,
+        "maxMs": 1.8
+      },
+      "cpuBuild": {
+        "avgMs": 0.528,
+        "p50Ms": 0.5,
+        "p95Ms": 0.7,
+        "p99Ms": 1.1,
+        "maxMs": 1.1
+      },
+      "cpuUpload": {
+        "avgMs": 0.027,
+        "p50Ms": 0,
+        "p95Ms": 0.1,
+        "p99Ms": 0.8,
+        "maxMs": 0.8
+      },
+      "cpuEncode": {
+        "avgMs": 0.06,
+        "p50Ms": 0.1,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 16.022,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 3710,
+        "fillTriangles": 512,
+        "planeCountMin": 6,
+        "planeCountMax": 8,
+        "holeCountMin": 5,
+        "holeCountMax": 7
+      },
+      "viewMotion": {
+        "zoomMin": 1.1,
+        "zoomMax": 3.8,
+        "panAmplitudeX": 0.45,
+        "panAmplitudeY": 0.32,
+        "yawOffsetAmplitude": 0,
+        "elevationOffsetAmplitude": 0,
+        "description": "rapid sinusoidal pan and cursor-independent zoom sweep in 2D"
+      }
+    },
+    {
+      "id": "standard-3d-dragzoom",
+      "label": "标准魔法阵：3D 快速环绕/拖动/缩放",
+      "scene": "standard",
+      "mode": "3d",
+      "framing": "magic",
+      "dynamicRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 90,
+      "warmupFrames": 24,
+      "totalWallMs": 49.6,
+      "wallMsPerFrame": 0.551,
+      "throughputFps": 1814.5,
+      "cpuFrame": {
+        "avgMs": 0.512,
+        "p50Ms": 0.4,
+        "p95Ms": 1,
+        "p99Ms": 2.4,
+        "maxMs": 2.4
+      },
+      "cpuBuild": {
+        "avgMs": 0.297,
+        "p50Ms": 0.3,
+        "p95Ms": 0.4,
+        "p99Ms": 0.7,
+        "maxMs": 0.7
+      },
+      "cpuUpload": {
+        "avgMs": 0.141,
+        "p50Ms": 0,
+        "p95Ms": 0.4,
+        "p99Ms": 1.7,
+        "maxMs": 1.7
+      },
+      "cpuEncode": {
+        "avgMs": 0.074,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.3,
+        "maxMs": 0.3
+      },
+      "headroomAt60Ms": 16.116,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 4958,
+        "fillTriangles": 512
+      },
+      "viewMotion": {
+        "zoomMin": 0.6,
+        "zoomMax": 2.3,
+        "panAmplitudeX": 0.8,
+        "panAmplitudeY": 0.5,
+        "yawOffsetAmplitude": 0.6,
+        "elevationOffsetAmplitude": 0.3,
+        "description": "rapid sinusoidal orbit + camera-plane pan + zoom sweep in 3D"
+      }
+    },
+    {
+      "id": "constellation-3d-dragzoom",
+      "label": "144 面星座：3D 快速环绕/拖动/缩放",
+      "scene": "constellation",
+      "mode": "3d",
+      "framing": "constellation",
+      "dynamicRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 60,
+      "warmupFrames": 16,
+      "totalWallMs": 85.4,
+      "wallMsPerFrame": 1.423,
+      "throughputFps": 702.6,
+      "cpuFrame": {
+        "avgMs": 1.378,
+        "p50Ms": 1.3,
+        "p95Ms": 1.8,
+        "p99Ms": 2.2,
+        "maxMs": 2.2
+      },
+      "cpuBuild": {
+        "avgMs": 1.253,
+        "p50Ms": 1.2,
+        "p95Ms": 1.6,
+        "p99Ms": 2,
+        "maxMs": 2
+      },
+      "cpuUpload": {
+        "avgMs": 0.055,
+        "p50Ms": 0.1,
+        "p95Ms": 0.1,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "cpuEncode": {
+        "avgMs": 0.07,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 15.243,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 17901,
+        "fillTriangles": 0,
+        "planeCountMin": 144,
+        "planeCountMax": 144,
+        "holeCountMin": 0,
+        "holeCountMax": 0
+      },
+      "viewMotion": {
+        "zoomMin": 0.5,
+        "zoomMax": 2.4,
+        "panAmplitudeX": 1.15,
+        "panAmplitudeY": 0.45,
+        "yawOffsetAmplitude": 0.65,
+        "elevationOffsetAmplitude": 0.3,
+        "description": "rapid sinusoidal orbit + camera-plane pan + zoom sweep in 3D"
+      }
+    },
+    {
+      "id": "capacity-100k-dragzoom",
+      "label": "10 万线段动态图案：3D 快速拖动/缩放",
+      "scene": "capacity",
+      "mode": "3d",
+      "framing": "magic",
+      "dynamicRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 45,
+      "warmupFrames": 12,
+      "totalWallMs": 319.4,
+      "wallMsPerFrame": 7.098,
+      "throughputFps": 140.9,
+      "cpuFrame": {
+        "avgMs": 6.256,
+        "p50Ms": 6.5,
+        "p95Ms": 7.2,
+        "p99Ms": 12.1,
+        "maxMs": 12.1
+      },
+      "cpuBuild": {
+        "avgMs": 5.591,
+        "p50Ms": 5.9,
+        "p95Ms": 6.4,
+        "p99Ms": 6.5,
+        "maxMs": 6.5
+      },
+      "cpuUpload": {
+        "avgMs": 0.576,
+        "p50Ms": 0.4,
+        "p95Ms": 0.8,
+        "p99Ms": 5.7,
+        "maxMs": 5.7
+      },
+      "cpuEncode": {
+        "avgMs": 0.089,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": 9.569,
+      "within60Budget": true,
+      "geometry": {
+        "lineSegments": 100000,
+        "fillTriangles": 176
+      },
+      "viewMotion": {
+        "zoomMin": 0.55,
+        "zoomMax": 2.45,
+        "panAmplitudeX": 0.65,
+        "panAmplitudeY": 0.45,
+        "yawOffsetAmplitude": 0.55,
+        "elevationOffsetAmplitude": 0.25,
+        "description": "rapid sinusoidal orbit + camera-plane pan + zoom sweep in 3D"
+      }
+    },
+    {
+      "id": "capacity-250k-dragzoom",
+      "label": "25 万线段动态图案：3D 快速拖动/缩放",
+      "scene": "capacity",
+      "mode": "3d",
+      "framing": "magic",
+      "dynamicRebuild": true,
+      "width": 2560,
+      "height": 1600,
+      "frames": 24,
+      "warmupFrames": 8,
+      "totalWallMs": 444.2,
+      "wallMsPerFrame": 18.508,
+      "throughputFps": 54,
+      "cpuFrame": {
+        "avgMs": 15.013,
+        "p50Ms": 15.6,
+        "p95Ms": 16.9,
+        "p99Ms": 16.9,
+        "maxMs": 16.9
+      },
+      "cpuBuild": {
+        "avgMs": 13.783,
+        "p50Ms": 14.1,
+        "p95Ms": 15.4,
+        "p99Ms": 15.5,
+        "maxMs": 15.5
+      },
+      "cpuUpload": {
+        "avgMs": 1.125,
+        "p50Ms": 1.1,
+        "p95Ms": 1.8,
+        "p99Ms": 1.8,
+        "maxMs": 1.8
+      },
+      "cpuEncode": {
+        "avgMs": 0.104,
+        "p50Ms": 0.1,
+        "p95Ms": 0.2,
+        "p99Ms": 0.2,
+        "maxMs": 0.2
+      },
+      "headroomAt60Ms": -1.842,
+      "within60Budget": false,
+      "geometry": {
+        "lineSegments": 250000,
+        "fillTriangles": 176
+      },
+      "viewMotion": {
+        "zoomMin": 0.55,
+        "zoomMax": 2.45,
+        "panAmplitudeX": 0.65,
+        "panAmplitudeY": 0.45,
+        "yawOffsetAmplitude": 0.55,
+        "elevationOffsetAmplitude": 0.25,
+        "description": "rapid sinusoidal orbit + camera-plane pan + zoom sweep in 3D"
+      }
+    }
+  ]
+}
