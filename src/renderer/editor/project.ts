@@ -9,6 +9,7 @@ import type {
 } from './model';
 import { DEFAULT_STROKE_STYLE, OBJECT_SCHEMAS } from './schemas';
 import { normalizeHexColor } from './style';
+import { normalizeTimeline } from './timeline';
 
 export const PROJECT_FORMAT = 'svg3der-project';
 export const PROJECT_VERSION = 1;
@@ -179,6 +180,7 @@ export function parseProject(text: string): ProjectFileV1 {
   }
   const planes = parsed.document.planes.map((plane, index) => normalizePlane(plane, index));
   if (planes.length === 0) throw new Error('工程文件中没有平面。');
+  const timeline = normalizeTimeline(parsed.document.timeline);
   const activePlaneId =
     typeof parsed.activePlaneId === 'string' &&
     planes.some((plane) => plane.id === parsed.activePlaneId)
@@ -196,7 +198,7 @@ export function parseProject(text: string): ProjectFileV1 {
   return {
     format: PROJECT_FORMAT,
     version: PROJECT_VERSION,
-    document: { planes },
+    document: { planes, timeline },
     activePlaneId,
     mode,
     view,

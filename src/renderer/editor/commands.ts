@@ -35,6 +35,16 @@ import { OBJECT_SCHEMAS, getObjectSchema } from './schemas';
 import { normalizeHexColor } from './style';
 import { addPlaneFromGuide, addPlaneFromLineAndPoint } from './planeOps';
 import { tryRunGeometryCommand } from './geometryCommands';
+import {
+  TIMELINE_MAX_DURATION,
+  TIMELINE_MAX_SPEED,
+  TIMELINE_MIN_DURATION,
+  TIMELINE_MIN_SPEED,
+  compileTimelineProgramCached,
+  formatTimelineNumber,
+  normalizeTimeline,
+  parseTimelineProgramCommandLine,
+} from './timeline';
 
 const PLANE_LINE_TYPES = new Set<ObjectType>([
   'line',
@@ -85,6 +95,8 @@ export interface CommandContext {
   selection?: string[];
   /** For ambiguous constructs, the key of the solution chosen by the user. */
   choice?: string;
+  /** Timeline playhead in seconds, so geometry queries see current variable values. */
+  timelineTime?: number;
 }
 
 export const COMMAND_ALIASES: Record<string, string> = {
@@ -172,6 +184,10 @@ export const COMMAND_HELP = [
   'group set <组> [name=xxx] [pivotX=] [pivotY=] [offsetX=] [offsetY=] [rotationDeg=] [scale=]',
   'group ungroup <组>                  解组（保留对象）。',
   'group delete <组>                   删除组及成员对象。',
+  'timeline set [duration=10] [loop=false] [speed=1]   设置时间轴时长（秒）、是否循环、播放速度；默认不循环、10 秒、1x。',
+  'timeline program "<JSON 字符串>"    应用时间程序。程序每帧从 0 重算全部变量，可用 time（当前秒数）、数学函数与注释；支持变量赋值、if / else if / else、算术/比较/逻辑。换行在命令中用 \\n 表示；界面“应用”按钮会自动生成该命令。',
+  '数值参数的 fx 表达式：所有可见数值/整数参数可切换为表达式（如 radius=a、x=sin(time)），可引用时间程序变量与 time；现有曲线表达式参数中的 t 仍是曲线局部参数。',
+  '时间轴快捷键：全屏预览中空格播放/暂停，R 重置飞行镜头；鼠标拖动转向，WASD 移动，Q/E 升降，Shift 加速，滚轮前后。',
   'help                                显示本帮助。',
 ].join('\n');
 
@@ -254,8 +270,17 @@ function parseParamValue(
 ): { value?: number | string; error?: string } {
   if (definition.kind === 'number' || definition.kind === 'integer') {
     const parsed = numberValue(raw, definition.label);
-    if (parsed.error) return parsed;
-    return { value: clampParam(definition, parsed.value!) };
+    if (!parsed.error) return { value: clampParam(definition, parsed.value!) };
+    // Numeric params may also hold a time-program expression (fx mode).
+    try {
+      compileExpression(raw.trim());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        error: `${definition.label} 不是有效数字或表达式："${raw}"（${message}）。`,
+      };
+    }
+    return { value: raw.trim() };
   }
   if (definition.kind === 'expression') {
     try {
@@ -295,6 +320,104 @@ function requireObject(
   const object = objectByName(document, planeId, reference);
   if (!object) return { error: `当前平面上找不到对象 "${reference}"。` };
   return { object };
+}
+
+function parseTimelineBoolean(raw: string): boolean | null {
+  const value = raw.trim().toLowerCase();
+  if (value === 'true' || value === '1' || value === 'on' || value === 'yes') return true;
+  if (value === 'false' || value === '0' || value === 'off' || value === 'no') return false;
+  return null;
+}
+
+function applyTimelineSetCommand(
+  document: EditorDocument,
+  activePlaneId: string,
+  tokens: string[],
+): CommandOutcome {
+  const messages: string[] = [];
+  const parsed = parseAssignments(tokens, 2);
+  if (parsed.error) return { document, activePlaneId, messages, error: parsed.error };
+  if (parsed.values.length === 0) {
+    return {
+      document,
+      activePlaneId,
+      messages,
+      error: 'timeline set 用法：timeline set [duration=10] [loop=false] [speed=1]。',
+    };
+  }
+  const timeline = normalizeTimeline(document.timeline);
+  const changes: string[] = [];
+  for (const [key, raw] of parsed.values) {
+    if (key === 'duration') {
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value <= 0) {
+        return { document, activePlaneId, messages, error: `时长 "${raw}" 必须是大于 0 的数字。` };
+      }
+      timeline.duration = Math.min(
+        TIMELINE_MAX_DURATION,
+        Math.max(TIMELINE_MIN_DURATION, value),
+      );
+      changes.push(`时长 ${formatTimelineNumber(timeline.duration)} 秒`);
+      continue;
+    }
+    if (key === 'loop') {
+      const parsedBoolean = parseTimelineBoolean(raw);
+      if (parsedBoolean === null) {
+        return { document, activePlaneId, messages, error: `loop "${raw}" 应为 true 或 false。` };
+      }
+      timeline.loop = parsedBoolean;
+      changes.push(parsedBoolean ? '循环 开' : '循环 关');
+      continue;
+    }
+    if (key === 'speed') {
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value <= 0) {
+        return { document, activePlaneId, messages, error: `速度 "${raw}" 必须是大于 0 的数字。` };
+      }
+      timeline.speed = Math.min(TIMELINE_MAX_SPEED, Math.max(TIMELINE_MIN_SPEED, value));
+      changes.push(`速度 ${formatTimelineNumber(timeline.speed)}x`);
+      continue;
+    }
+    return {
+      document,
+      activePlaneId,
+      messages,
+      error: `未知时间轴字段 "${key}"；支持 duration、loop、speed。`,
+    };
+  }
+  return {
+    document: { ...document, timeline },
+    activePlaneId,
+    messages: [`已更新时间轴：${changes.join('、')}。`],
+  };
+}
+
+function applyTimelineProgram(
+  document: EditorDocument,
+  activePlaneId: string,
+  source: string,
+): CommandOutcome {
+  const normalized = source.replace(/\r\n?/g, '\n');
+  const compiled = compileTimelineProgramCached(normalized);
+  if (!compiled.program) {
+    return {
+      document,
+      activePlaneId,
+      messages: [],
+      error: `时间程序无效：${compiled.error ?? '请检查程序语法。'}`,
+    };
+  }
+  const timeline = { ...normalizeTimeline(document.timeline), program: normalized };
+  const names = compiled.variableNames;
+  return {
+    document: { ...document, timeline },
+    activePlaneId,
+    messages: [
+      names.length > 0
+        ? `已应用时间程序；变量：${names.join('、')}。`
+        : '已应用时间程序（没有定义变量，可在参数表达式中直接使用 time）。',
+    ],
+  };
 }
 
 function parseStyleAssignment(
@@ -398,6 +521,18 @@ function runSingle(
 
   if (command === 'help') {
     return { document, activePlaneId, messages: [COMMAND_HELP] };
+  }
+
+  if (command === 'timeline') {
+    const sub = tokens[1]?.toLowerCase();
+    if (sub === 'set') return applyTimelineSetCommand(document, activePlaneId, tokens);
+    return {
+      document,
+      activePlaneId,
+      messages,
+      error:
+        'timeline 用法：timeline set [duration=10] [loop=false] [speed=1]；或 timeline program "<程序>"。',
+    };
   }
 
   if (command === 'plane') {
@@ -618,6 +753,7 @@ function runSingle(
           lineObject.id,
           pointObject.id,
           angle,
+          context.timelineTime,
         );
         return {
           document: result.document,
@@ -1303,6 +1439,37 @@ export function executeProgram(
   for (let lineNumber = 0; lineNumber < lines.length; lineNumber++) {
     const line = lines[lineNumber].trim();
     if (!line || line.startsWith('#')) continue;
+    const programCommand = parseTimelineProgramCommandLine(line);
+    if (programCommand.matched) {
+      if (programCommand.error || programCommand.source === undefined) {
+        return {
+          document: currentDocument,
+          activePlaneId: currentPlaneId,
+          messages,
+          createdObject,
+          createdObjects,
+          error: `第 ${lineNumber + 1} 行：${programCommand.error ?? '时间程序缺少内容。'}`,
+        };
+      }
+      const programOutcome = applyTimelineProgram(
+        currentDocument,
+        currentPlaneId,
+        programCommand.source,
+      );
+      messages.push(...programOutcome.messages);
+      currentDocument = programOutcome.document;
+      if (programOutcome.error) {
+        return {
+          document: currentDocument,
+          activePlaneId: currentPlaneId,
+          messages,
+          createdObject,
+          createdObjects,
+          error: `第 ${lineNumber + 1} 行：${programOutcome.error}`,
+        };
+      }
+      continue;
+    }
     const tokenized = tokenizeCommand(line);
     if (tokenized.error) {
       return {

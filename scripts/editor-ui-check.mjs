@@ -224,6 +224,11 @@ async function readState() {
     fullscreenPreview:
       document.querySelector('.editor-app')?.classList.contains('is-fullscreen-preview') ?? false,
     overlayVisible: Boolean(document.querySelector('.editor-fullscreen-overlay')),
+    fullscreenHint: document.querySelector('.editor-fullscreen-hint')?.innerText ?? '',
+    fullscreenCamera: document.querySelector('.editor-fullscreen-overlay')?.dataset.camera ?? '',
+    fullscreenTime: document.querySelector('.editor-fullscreen-time')?.innerText ?? '',
+    fullscreenPlayText:
+      document.querySelector('.editor-fullscreen-play')?.textContent?.trim() ?? '',
     topbarText: document.querySelector('.editor-topbar')?.innerText ?? '',
     topbarVisible: (() => {
       const bar = document.querySelector('.editor-topbar');
@@ -237,6 +242,29 @@ async function readState() {
       (button) => button.textContent?.trim() === '星形多边形'
     ),
     appErrors: [...document.querySelectorAll('.editor-error-line')].map((el) => el.textContent),
+    timelineOpen: Boolean(document.querySelector('.editor-timeline')),
+    timelineTime: document.querySelector('.editor-timeline-time')?.innerText ?? '',
+    timelinePlaying:
+      document.querySelector('.editor-timeline-play')?.textContent?.trim() === '暂停',
+    timelineProgramDraft:
+      document.querySelector('.editor-timeline-program-input')?.value ?? '',
+    timelineVariables: [...document.querySelectorAll('.editor-timeline-variable')].map((el) =>
+      el.innerText.replace(/\\s+/g, ' ').trim()
+    ),
+    timelineIssues: [...document.querySelectorAll('.editor-timeline-issues .editor-timeline-issue')].map(
+      (el) => el.innerText.replace(/\\s+/g, ' ').trim()
+    ),
+    timelineApplyState:
+      document.querySelector('.editor-timeline-apply-state')?.innerText ?? '',
+    timelineDuration: document.querySelector('.editor-timeline-duration')?.value ?? '',
+    timelineLoop: document.querySelector('.editor-timeline-loop')?.checked ?? null,
+    timelineSpeed: document.querySelector('.editor-timeline-speed')?.value ?? '',
+    paramRows: [...document.querySelectorAll('.editor-param[data-param-key]')].map((row) => ({
+      key: row.dataset.paramKey ?? '',
+      mode: row.dataset.paramMode ?? '',
+      evalText: row.querySelector('.editor-param-eval')?.innerText ?? '',
+      inputValue: row.querySelector('input[type=text],input[type=number]')?.value ?? '',
+    })),
   }))()`);
 }
 
@@ -455,6 +483,118 @@ async function pressCombo(key, code, virtualKeyCode, modifiers = 2) {
   await send('Input.dispatchKeyEvent', { ...common, type: 'keyDown' });
   await send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' });
   await sleep(450);
+}
+
+async function holdKey(key, code, virtualKeyCode, durationMs = 400) {
+  const common = {
+    key,
+    code,
+    windowsVirtualKeyCode: virtualKeyCode,
+    nativeVirtualKeyCode: virtualKeyCode,
+  };
+  await send('Input.dispatchKeyEvent', { ...common, type: 'keyDown' });
+  await sleep(durationMs);
+  await send('Input.dispatchKeyEvent', { ...common, type: 'keyUp' });
+  await sleep(250);
+}
+
+async function clickTimelineToggle() {
+  const clicked = await evaluate(`(() => {
+    const button = document.querySelector('.editor-top-timeline');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!clicked) throw new Error('Timeline topbar button not found.');
+  await sleep(450);
+}
+
+async function setTimelineProgram(source) {
+  const set = await evaluate(`(() => {
+    const textarea = document.querySelector('.editor-timeline-program-input');
+    if (!textarea) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(textarea, ${JSON.stringify(source)});
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  if (!set) throw new Error('Timeline program textarea not found.');
+  await sleep(400);
+}
+
+async function clickTimelineApply() {
+  const clicked = await evaluate(`(() => {
+    const button = document.querySelector('.editor-timeline-apply');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!clicked) throw new Error('Timeline apply button not found or disabled.');
+  await sleep(750);
+}
+
+async function setTimelineScrub(value) {
+  const set = await evaluate(`(() => {
+    const input = document.querySelector('.editor-timeline-scrub');
+    if (!input) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(String(value))});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
+  if (!set) throw new Error('Timeline scrub input not found.');
+  await sleep(600);
+}
+
+async function setTimelineDuration(value) {
+  const set = await evaluate(`(() => {
+    const input = document.querySelector('.editor-timeline-duration');
+    if (!input) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(String(value))});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  if (!set) throw new Error('Timeline duration input not found.');
+  await sleep(650);
+}
+
+async function clickTimelinePlay() {
+  const clicked = await evaluate(`(() => {
+    const button = document.querySelector('.editor-timeline-play');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!clicked) throw new Error('Timeline play button not found.');
+  await sleep(220);
+}
+
+async function clickFx(key) {
+  const clicked = await evaluate(`(() => {
+    const row = document.querySelector('.editor-param[data-param-key=' + JSON.stringify(${JSON.stringify(key)}) + ']');
+    const button = row?.querySelector('.editor-param-fx');
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`);
+  if (!clicked) throw new Error(`Parameter fx button not found for ${key}.`);
+  await sleep(400);
+}
+
+async function setParamExpression(key, value) {
+  const set = await evaluate(`(() => {
+    const row = document.querySelector('.editor-param[data-param-key=' + JSON.stringify(${JSON.stringify(key)}) + ']');
+    const input = row?.querySelector('.editor-param-expression-input');
+    if (!input) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
+  if (!set) throw new Error(`Expression input not found for ${key}.`);
+  await sleep(650);
 }
 
 async function addPalette(label) {
@@ -1826,20 +1966,142 @@ if (!state.title.includes('未命名工程')) {
 }
 console.log('New File OK');
 
-// Fullscreen 3D preview (F11): hides all editor chrome and shows the final
-// render without guides; Esc returns to the editor.
-await runScript(
-  [
-    'add circle name=fsCircle cx=0 cy=0 radius=1.2',
-    'add guide name=fsAxis x1=-1.5 y1=0 x2=1.5 y2=0',
-  ].join('\n'),
-);
+// Timeline: program editing, variables, fx parameter expressions and playback.
+await runScript('add circle name=tlCircle cx=0 cy=0 radius=0.8');
+await sleep(500);
+await clickTimelineToggle();
+await sleep(300);
+state = await readState();
+if (!state.timelineOpen) throw new Error('Timeline panel did not open.');
+if (state.timelineTime !== '0.00 / 10.00s') {
+  throw new Error(`Timeline initial time is unexpected: ${state.timelineTime}`);
+}
+if (state.timelineLoop !== false) throw new Error('Timeline should not loop by default.');
+
+// An invalid draft shows errors and cannot be applied.
+await setTimelineProgram('if time > {');
+state = await readState();
+if (!state.timelineIssues.some((issue) => issue.includes('程序草稿'))) {
+  throw new Error(`Timeline draft errors were not shown: ${JSON.stringify(state.timelineIssues)}`);
+}
+const applyDisabled = await evaluate(`Boolean(document.querySelector('.editor-timeline-apply')?.disabled)`);
+if (!applyDisabled) throw new Error('Apply must be disabled for an invalid timeline program.');
+
+const timelineProgram = [
+  '# animated radius',
+  'amp = 0.7 + 0.4 * sin(time)',
+  'if time > 3 {',
+  '  amp = 1.3',
+  '}',
+].join('\n');
+await setTimelineProgram(timelineProgram);
+await clickTimelineApply();
+await sleep(400);
+state = await readState();
+if (state.timelineIssues.length > 0) {
+  throw new Error(`Timeline program issues after apply: ${JSON.stringify(state.timelineIssues)}`);
+}
+if (!state.timelineVariables.some((row) => row.includes('amp') && row.includes('0.7'))) {
+  throw new Error(`Timeline variables were not computed: ${JSON.stringify(state.timelineVariables)}`);
+}
+if (!state.timelineProgramDraft.includes('amp = 0.7')) {
+  throw new Error('Timeline program draft was not applied.');
+}
+
+// Ctrl+Enter applies the draft as well (with a harmless comment edit).
+const programWithComment = `${timelineProgram}\n# applied with ctrl+enter`;
+await setTimelineProgram(programWithComment);
+await evaluate(`document.querySelector('.editor-timeline-program-input')?.focus()`);
+await pressCombo('Enter', 'Enter', 13, 2);
+await sleep(700);
+state = await readState();
+if (!state.timelineProgramDraft.includes('# applied with ctrl+enter')) {
+  throw new Error('Ctrl+Enter did not apply the timeline program.');
+}
+if (state.timelineIssues.length > 0) {
+  throw new Error(`Ctrl+Enter timeline issues: ${JSON.stringify(state.timelineIssues)}`);
+}
+
+// Use a timeline variable in a numeric parameter via fx.
+await clickListRow('对象', 'tlCircle');
+await sleep(400);
+await clickFx('radius');
+await setParamExpression('radius', 'amp');
+state = await readState();
+let radiusRow = state.paramRows.find((row) => row.key === 'radius');
+if (!radiusRow || radiusRow.mode !== 'expression') {
+  throw new Error(`Radius fx mode did not activate: ${JSON.stringify(state.paramRows)}`);
+}
+if (!radiusRow.evalText.includes('= 0.7')) {
+  throw new Error(`Radius expression did not evaluate at t=0: ${JSON.stringify(radiusRow)}`);
+}
+await setTimelineScrub(4);
+state = await readState();
+radiusRow = state.paramRows.find((row) => row.key === 'radius');
+if (!state.timelineTime.includes('4.00')) {
+  throw new Error(`Scrubbing to 4s failed: ${state.timelineTime}`);
+}
+if (!radiusRow || !radiusRow.evalText.includes('= 1.3')) {
+  throw new Error(`Radius expression did not follow the program at t=4: ${JSON.stringify(radiusRow)}`);
+}
+
+// Play / pause and time advance.
+await setTimelineScrub(0);
+await clickTimelinePlay();
+await sleep(850);
+state = await readState();
+if (!state.timelinePlaying) throw new Error('Timeline did not start playing.');
+const playingTime = Number.parseFloat(state.timelineTime);
+if (!(playingTime > 0.25)) {
+  throw new Error(`Timeline time did not advance while playing: ${state.timelineTime}`);
+}
+await clickTimelinePlay();
+await sleep(400);
+state = await readState();
+if (state.timelinePlaying) throw new Error('Timeline did not pause.');
+const pausedTime = Number.parseFloat(state.timelineTime);
+await sleep(400);
+state = await readState();
+if (Math.abs(Number.parseFloat(state.timelineTime) - pausedTime) > 0.05) {
+  throw new Error('Timeline kept advancing after pause.');
+}
+
+await setTimelineDuration(6);
+state = await readState();
+if (state.timelineDuration !== '6') {
+  throw new Error(`Timeline duration edit did not apply: ${state.timelineDuration}`);
+}
+if (state.timelineLoop !== false) throw new Error('Timeline loop default changed unexpectedly.');
+await screenshot('editor-v8-timeline.png');
+
+await openCommandLog();
+await sleep(350);
+state = await readState();
+if (!state.commandLogText.includes('timeline program')) {
+  throw new Error(`Command journal missing timeline program: ${state.commandLogText}`);
+}
+if (!state.commandLogText.includes('timeline set duration=6')) {
+  throw new Error(`Command journal missing timeline settings: ${state.commandLogText}`);
+}
+if (
+  !state.commandLogText.includes('set tlCircle radius=amp') &&
+  !state.commandLogText.includes('set tlCircle radius="amp"')
+) {
+  throw new Error(`Command journal missing fx parameter command: ${state.commandLogText}`);
+}
+console.log('timeline program + fx params + playback OK');
+
+// Fullscreen 3D preview: drag-to-look + WASD fly camera, Space playback,
+// R camera reset, Esc exit, and editing chrome hidden.
+await ensureConsoleOpen();
+await runScript('add guide name=fsAxis x1=-1.5 y1=0 x2=1.5 y2=0');
 await sleep(500);
 await runScript('plane hinge fsAxis angle=60');
 await sleep(900);
+await setTimelineScrub(0);
 await evaluate('document.activeElement?.blur?.()');
 await pressKey('F11', 'F11', 122);
-await sleep(1500);
+await sleep(1600);
 state = await readState();
 if (!state.fullscreenPreview || !state.overlayVisible || state.topbarVisible) {
   throw new Error(
@@ -1850,9 +2112,13 @@ if (!state.fullscreenPreview || !state.overlayVisible || state.topbarVisible) {
     })}`,
   );
 }
+if (!state.fullscreenHint.includes('WASD') || !state.fullscreenHint.includes('空格')) {
+  throw new Error(`Fullscreen control hint is missing: ${state.fullscreenHint}`);
+}
 const fullscreenLayout = await evaluate(`(() => ({
   left: getComputedStyle(document.querySelector('.editor-left')).display,
   right: getComputedStyle(document.querySelector('.editor-right')).display,
+  timeline: getComputedStyle(document.querySelector('.editor-timeline')).display,
   canvasWidth: document.querySelector('.editor-canvas').clientWidth,
   canvasHeight: document.querySelector('.editor-canvas').clientHeight,
   viewportWidth: window.innerWidth,
@@ -1861,18 +2127,108 @@ const fullscreenLayout = await evaluate(`(() => ({
 if (
   fullscreenLayout.left !== 'none' ||
   fullscreenLayout.right !== 'none' ||
+  fullscreenLayout.timeline !== 'none' ||
   fullscreenLayout.canvasWidth < fullscreenLayout.viewportWidth - 4
 ) {
   throw new Error(`Fullscreen preview did not fill the window: ${JSON.stringify(fullscreenLayout)}`);
 }
-await screenshot('editor-v7-fullscreen-preview.png');
+const initialCamera = state.fullscreenCamera;
+if (!initialCamera) throw new Error('Fullscreen camera debug state is missing.');
+await screenshot('editor-v8-fullscreen-preview.png');
+const fsInfo = await evaluate('({ width: window.innerWidth, height: window.innerHeight })');
+await dragViewport(
+  { x: fsInfo.width * 0.46, y: fsInfo.height * 0.4 },
+  { x: fsInfo.width * 0.52, y: fsInfo.height * 0.45 },
+);
+await sleep(500);
+state = await readState();
+if (!state.overlayVisible) throw new Error('Dragging in fullscreen preview exited the preview.');
+if (!state.fullscreenCamera || state.fullscreenCamera === initialCamera) {
+  throw new Error(`Mouse drag did not rotate the fullscreen camera: ${state.fullscreenCamera}`);
+}
+const afterDragCamera = state.fullscreenCamera;
+await holdKey('w', 'KeyW', 87, 300);
+state = await readState();
+if (!state.fullscreenCamera || state.fullscreenCamera === afterDragCamera) {
+  throw new Error(`W did not move the fullscreen camera: ${state.fullscreenCamera}`);
+}
+await screenshot('editor-v8-fullscreen-camera.png');
+await pressKey('r', 'KeyR', 82);
+await sleep(500);
+state = await readState();
+if (state.fullscreenCamera !== initialCamera) {
+  throw new Error(`R did not reset the fullscreen camera: ${state.fullscreenCamera}`);
+}
+
+// Space toggles timeline playback while remaining in fullscreen.
+await pressKey(' ', 'Space', 32);
+await sleep(850);
+state = await readState();
+if (!state.timelinePlaying || !state.overlayVisible) {
+  throw new Error('Space did not start timeline playback in fullscreen.');
+}
+const fsPlayingTime = Number.parseFloat(state.fullscreenTime);
+if (!(fsPlayingTime > 0.25)) {
+  throw new Error(`Fullscreen timeline time did not advance: ${state.fullscreenTime}`);
+}
+await pressKey(' ', 'Space', 32);
+await sleep(450);
+state = await readState();
+if (state.timelinePlaying) throw new Error('Space did not pause fullscreen playback.');
+const fsPausedTime = Number.parseFloat(state.fullscreenTime);
+const cameraWhilePaused = state.fullscreenCamera;
+await sleep(450);
+state = await readState();
+if (Math.abs(Number.parseFloat(state.fullscreenTime) - fsPausedTime) > 0.06) {
+  throw new Error('Fullscreen timeline kept advancing after Space pause.');
+}
+if (!state.overlayVisible || state.fullscreenCamera !== cameraWhilePaused) {
+  throw new Error('Fullscreen preview changed while paused.');
+}
+await pressKey(' ', 'Space', 32);
+await sleep(650);
+state = await readState();
+if (!state.timelinePlaying) throw new Error('Space did not resume fullscreen playback.');
+const fsResumedTime = Number.parseFloat(state.fullscreenTime);
+if (!(fsResumedTime > fsPausedTime + 0.2)) {
+  throw new Error(`Fullscreen playback did not resume from the paused time: ${state.fullscreenTime}`);
+}
+await pressKey(' ', 'Space', 32);
+await sleep(300);
 await pressKey('Escape', 'Escape', 27);
 await sleep(1300);
 state = await readState();
 if (state.fullscreenPreview || state.overlayVisible || !state.topbarVisible) {
   throw new Error('Escape did not exit fullscreen preview.');
 }
-console.log('fullscreen preview OK');
+console.log('fullscreen preview camera + Space playback OK');
+
+// Non-looping playback that reaches its end in fullscreen exits fullscreen.
+await setTimelineScrub(0);
+await setTimelineDuration(1.2);
+state = await readState();
+if (state.timelineDuration !== '1.2') {
+  throw new Error(`Short timeline duration did not apply: ${state.timelineDuration}`);
+}
+await clickTimelinePlay();
+await sleep(300);
+state = await readState();
+if (!state.timelinePlaying) throw new Error('Timeline did not start before auto-exit test.');
+await pressKey('F11', 'F11', 122);
+await sleep(2500);
+state = await readState();
+if (state.fullscreenPreview || state.overlayVisible) {
+  throw new Error('Reaching the timeline end did not exit fullscreen preview.');
+}
+if (state.timelinePlaying) throw new Error('Timeline still reports playing after reaching its end.');
+const endedTime = Number.parseFloat(state.timelineTime);
+if (Math.abs(endedTime - 1.2) > 0.1) {
+  throw new Error(`Timeline did not stop at its end: ${state.timelineTime}`);
+}
+if (!state.timelineOpen || state.topbarVisible !== true) {
+  throw new Error('Editor chrome did not return after timeline auto-exit.');
+}
+console.log('timeline end auto-exit fullscreen OK');
 
 // 17. Delete / Backspace removes the current selection.
 await reload();

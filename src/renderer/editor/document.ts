@@ -7,6 +7,7 @@ import type {
   StrokeStyle,
 } from './model';
 import { createDefaultParams, createObjectStyleForType, getObjectSchema } from './schemas';
+import { createDefaultTimeline } from './timeline';
 
 let idCounter = 0;
 
@@ -43,7 +44,7 @@ export function createDefaultDocument(): EditorDocument {
     objects: [],
     groups: [],
   };
-  return { planes: [main] };
+  return { planes: [main], timeline: createDefaultTimeline() };
 }
 
 function allNames(document: EditorDocument): Set<string> {

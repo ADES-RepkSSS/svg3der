@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent } from 'react';
-import { createDefaultCameraView, getCameraFraming } from './core/camera';
-import type { CameraViewState, ViewMode } from './core/camera';
+import type {
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
+import {
+  computeFreeCameraPose,
+  createDefaultCameraView,
+  createFreeCameraFromView,
+  getCameraFraming,
+  moveFreeCamera,
+  rotateFreeCamera,
+} from './core/camera';
+import type { CameraViewState, FreeCameraState, ViewMode } from './core/camera';
 import { GeometryBuffer } from './core/geometry';
 import {
   addCurvePointObject,
@@ -21,6 +31,7 @@ import {
   nearestStrokeFraction,
 } from './editor/constructors';
 import { intersectCurveObjects } from './editor/analytic';
+import { compileExpression } from './editor/expression';
 import { evaluateEditorDocument } from './editor/evaluate';
 import { computeEditorCameraPose } from './editor/editorCamera';
 import { objectEquation } from './editor/equations';
@@ -41,6 +52,15 @@ import {
 import type { CopyBundle } from './editor/commandScript';
 import { isSelectionDrivenCommandLine } from './editor/geometryCommands';
 import { syncPlaneIntersections } from './editor/planeIntersections';
+import {
+  clampTimelineTime,
+  evaluateTimeline,
+  evaluateTimelineParamExpression,
+  formatTimelineProgramCommand,
+  tryResolveObjectForTimeline,
+} from './editor/timeline';
+import type { TimelineEvaluation } from './editor/timeline';
+import { TimelinePanel } from './editor/TimelinePanel';
 import type { MenuAction } from '../shared/ipc';
 import { getCommandHintState } from './editor/quickCommands';
 import type {
@@ -330,31 +350,134 @@ function StyleEditor({
   );
 }
 
+function formatEvaluatedNumber(value: number): string {
+  return String(Number(value.toFixed(4)));
+}
+
+/**
+ * Expression text that happens to be a plain number (e.g. "1.2") is wrapped
+ * in parentheses before it is stored. This keeps it in expression/fx mode
+ * through the command parser, copy/paste and project save/load instead of
+ * silently collapsing back to a numeric param.
+ */
+function expressionParamText(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed !== '' && Number.isFinite(Number(trimmed))) return `(${trimmed})`;
+  return trimmed;
+}
+
+function NumericExpressionParam({
+  definition,
+  expression,
+  timeline,
+  onChange,
+}: {
+  definition: ParamDefinition;
+  expression: string;
+  timeline: TimelineEvaluation;
+  onChange: (value: number | string) => void;
+}) {
+  const [draft, setDraft] = useState(expression);
+  useEffect(() => {
+    setDraft(expression);
+  }, [expression]);
+  const syntaxError = useMemo(() => {
+    try {
+      compileExpression(draft);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }, [draft]);
+  const evaluation = syntaxError
+    ? null
+    : evaluateTimelineParamExpression(draft, definition, timeline);
+  const canConvertToNumber = !syntaxError && evaluation?.value !== undefined;
+
+  return (
+    <div className="editor-param-control editor-param-expression-control">
+      <input
+        className="editor-param-expression-input"
+        data-param-expression={definition.key}
+        type="text"
+        value={draft}
+        spellCheck={false}
+        onChange={(event) => {
+          const text = event.target.value;
+          setDraft(text);
+          try {
+            compileExpression(text);
+            onChange(expressionParamText(text));
+          } catch {
+            // Keep the invalid draft local; the last valid expression stays applied.
+          }
+        }}
+        title="数值参数表达式：可引用时间程序变量与 time，例如 a、a*2、sin(time)"
+      />
+      <button
+        type="button"
+        className="editor-param-fx is-active"
+        data-param-fx={definition.key}
+        disabled={!canConvertToNumber}
+        onClick={() => {
+          if (canConvertToNumber) onChange(evaluation!.value!);
+        }}
+        title={
+          canConvertToNumber
+            ? '切换回普通数值（使用当前时间下的计算结果）'
+            : '修复表达式后即可切换回数值'
+        }
+      >
+        fx
+      </button>
+      <span
+        className={`editor-param-eval ${
+          syntaxError || evaluation?.error ? 'is-error' : ''
+        }`}
+        title={syntaxError ?? evaluation?.error ?? '当前时间下的计算值'}
+      >
+        {syntaxError
+          ? '语法错误'
+          : evaluation?.error
+            ? `错误：${evaluation.error}`
+            : `= ${formatEvaluatedNumber(evaluation!.value!)}`}
+      </span>
+    </div>
+  );
+}
+
 function ParamEditor({
   definition,
   value,
+  timeline,
   onChange,
 }: {
   definition: ParamDefinition;
   value: number | string;
+  timeline: TimelineEvaluation;
   onChange: (value: number | string) => void;
 }) {
   if (definition.kind === 'expression') {
     return (
-      <label className="editor-param editor-param-expression">
+      <label
+        className="editor-param editor-param-expression"
+        data-param-key={definition.key}
+        data-param-mode="curve-expression"
+      >
         <span>{definition.label}</span>
         <input
           type="text"
           value={String(value)}
           spellCheck={false}
           onChange={(event) => onChange(event.target.value)}
+          title="曲线表达式：t 为曲线局部参数；也可使用时间程序变量与 time"
         />
       </label>
     );
   }
   if (definition.kind === 'select') {
     return (
-      <label className="editor-param">
+      <label className="editor-param" data-param-key={definition.key} data-param-mode="select">
         <span>{definition.label}</span>
         <select value={String(value)} onChange={(event) => onChange(event.target.value)}>
           {(definition.options ?? []).map((option) => (
@@ -372,8 +495,25 @@ function ParamEditor({
       ? value
       : Number(definition.default);
   const step = definition.step ?? (definition.kind === 'integer' ? 1 : 0.01);
+  if (typeof value === 'string') {
+    return (
+      <label
+        className="editor-param"
+        data-param-key={definition.key}
+        data-param-mode="expression"
+      >
+        <span>{definition.label}</span>
+        <NumericExpressionParam
+          definition={definition}
+          expression={value}
+          timeline={timeline}
+          onChange={onChange}
+        />
+      </label>
+    );
+  }
   return (
-    <label className="editor-param">
+    <label className="editor-param" data-param-key={definition.key} data-param-mode="number">
       <span>{definition.label}</span>
       <div className="editor-param-control">
         {definition.slider && definition.min !== undefined && definition.max !== undefined && (
@@ -401,6 +541,15 @@ function ParamEditor({
             onChange(definition.kind === 'integer' ? Math.round(parsed) : parsed);
           }}
         />
+        <button
+          type="button"
+          className="editor-param-fx"
+          data-param-fx={definition.key}
+          onClick={() => onChange(expressionParamText(String(numeric)))}
+          title="切换为表达式：可引用时间程序变量与 time，例如 a、a*2、sin(time)"
+        >
+          fx
+        </button>
       </div>
     </label>
   );
@@ -460,12 +609,21 @@ export default function EditorApp() {
   const [consoleTab, setConsoleTab] = useState<'script' | 'commands'>('script');
   const [commandLog, setCommandLog] = useState<CommandLogEntry[]>([]);
   const [fullscreenPreview, setFullscreenPreview] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [timelineTime, setTimelineTime] = useState(0);
+  const [timelinePlaying, setTimelinePlaying] = useState(false);
+  const [fullscreenDragging, setFullscreenDragging] = useState(false);
   const [dirty, setDirty] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<MagicRenderer | null>(null);
   const previewRendererRef = useRef<MagicRenderer | null>(null);
+  const evalInfoRef = useRef<{
+    lineSegments: number;
+    strokeCount: number;
+    errors: string[];
+  }>({ lineSegments: 0, strokeCount: 0, errors: [] });
   const bufferRef = useRef<GeometryBuffer | null>(null);
   if (!bufferRef.current) bufferRef.current = new GeometryBuffer();
   const previewBufferRef = useRef<GeometryBuffer | null>(null);
@@ -505,6 +663,24 @@ export default function EditorApp() {
   const menuActionRef = useRef<(action: MenuAction) => void>(() => {});
   const fullscreenPreviewRef = useRef(false);
   const fullscreenViewRef = useRef(createDefaultCameraView());
+  const timelineTimeRef = useRef(0);
+  const timelinePlayingRef = useRef(false);
+  const timelineEndRef = useRef<() => void>(() => {});
+  const timelineUiAtRef = useRef(0);
+  const lastFrameAtRef = useRef(0);
+  const fullscreenFlyRef = useRef<FreeCameraState>(
+    createFreeCameraFromView(createDefaultCameraView()),
+  );
+  const fullscreenFlyInitialRef = useRef<FreeCameraState>(
+    createFreeCameraFromView(createDefaultCameraView()),
+  );
+  const fullscreenKeysRef = useRef<Set<string>>(new Set());
+  const fullscreenDragRef = useRef<{
+    pointerId: number;
+    lastX: number;
+    lastY: number;
+  } | null>(null);
+  const fullscreenOverlayRef = useRef<HTMLDivElement | null>(null);
   const pointFlowRef = useRef<PointFlowAnchor | null>(null);
   const findPointerContextRef = useRef<
     (x: number, y: number, width: number, height: number, tolerance?: number) => PointerContext | null
@@ -542,6 +718,8 @@ export default function EditorApp() {
     copyPlaneAsNew: () => void;
     toggleFullscreenPreview: () => void;
     exitFullscreenPreview: () => void;
+    toggleTimelinePlayback: () => void;
+    resetFullscreenCamera: () => void;
   }>({
     undo: () => {},
     redo: () => {},
@@ -560,6 +738,8 @@ export default function EditorApp() {
     copyPlaneAsNew: () => {},
     toggleFullscreenPreview: () => {},
     exitFullscreenPreview: () => {},
+    toggleTimelinePlayback: () => {},
+    resetFullscreenCamera: () => {},
   });
 
   const setDocument = (
@@ -766,6 +946,7 @@ export default function EditorApp() {
     const outcome = executeProgram(script, document, activePlaneId, {
       selection: options.selectionIds ?? selectedObjectIds,
       choice: options.choice,
+      timelineTime: timelineTimeRef.current,
     });
     if (outcome.document !== document) setDocument(outcome.document);
     setActivePlaneId(outcome.activePlaneId);
@@ -818,6 +999,35 @@ export default function EditorApp() {
   }, [document, activePlaneId, mode, selectedStrokes, showPreview, fullscreenPreview]);
 
   useEffect(() => {
+    const duration = document.timeline.duration;
+    if (timelineTimeRef.current > duration) {
+      timelineTimeRef.current = duration;
+      setTimelineTime(duration);
+      dirtyRef.current = true;
+      previewDirtyRef.current = true;
+    }
+  }, [document.timeline.duration]);
+
+  useEffect(() => {
+    if (!fullscreenPreview) return;
+    const overlay = fullscreenOverlayRef.current;
+    if (!overlay) return;
+    const onWheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+      const step = -event.deltaY * 0.0018;
+      fullscreenFlyRef.current = moveFreeCamera(
+        fullscreenFlyRef.current,
+        { forward: step, right: 0, up: 0 },
+        1,
+        1,
+      );
+    };
+    overlay.addEventListener('wheel', onWheel, { passive: false });
+    return () => overlay.removeEventListener('wheel', onWheel);
+  }, [fullscreenPreview]);
+
+  useEffect(() => {
     const key = mode === '2d' ? `${mode}:${activePlaneId}` : mode;
     if (viewResetKeyRef.current !== key) {
       viewResetKeyRef.current = key;
@@ -865,6 +1075,43 @@ export default function EditorApp() {
       if (event.key === 'Escape' && fullscreenPreviewRef.current) {
         event.preventDefault();
         shortcutsRef.current.exitFullscreenPreview();
+        return;
+      }
+      if (fullscreenPreviewRef.current) {
+        if (event.code === 'Space') {
+          event.preventDefault();
+          if (!event.repeat) shortcutsRef.current.toggleTimelinePlayback();
+          return;
+        }
+        if (
+          event.code === 'KeyR' &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
+          event.preventDefault();
+          if (!event.repeat) shortcutsRef.current.resetFullscreenCamera();
+          return;
+        }
+        if (
+          event.code === 'KeyW' ||
+          event.code === 'KeyA' ||
+          event.code === 'KeyS' ||
+          event.code === 'KeyD' ||
+          event.code === 'KeyQ' ||
+          event.code === 'KeyE' ||
+          event.code === 'ShiftLeft' ||
+          event.code === 'ShiftRight' ||
+          event.code === 'ArrowUp' ||
+          event.code === 'ArrowDown' ||
+          event.code === 'ArrowLeft' ||
+          event.code === 'ArrowRight'
+        ) {
+          event.preventDefault();
+          fullscreenKeysRef.current.add(event.code);
+          return;
+        }
+        // Fullscreen preview owns the keyboard; no editor shortcuts leak through.
         return;
       }
       if (
@@ -961,8 +1208,20 @@ export default function EditorApp() {
         else shortcutsRef.current.pasteObjects();
       }
     };
+    const onKeyUp = (event: KeyboardEvent): void => {
+      fullscreenKeysRef.current.delete(event.code);
+    };
+    const onWindowBlur = (): void => {
+      fullscreenKeysRef.current.clear();
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, []);
 
   useEffect(() => {
@@ -1037,35 +1296,112 @@ export default function EditorApp() {
 
           const state = liveStateRef.current;
           const renderMode: ViewMode = state.fullscreenPreview ? '3d' : state.mode;
+          const now = performance.now();
+          const rawFrameDt = lastFrameAtRef.current > 0 ? (now - lastFrameAtRef.current) / 1000 : 0;
+          lastFrameAtRef.current = now;
+          const frameDt = Math.max(0, Math.min(0.1, rawFrameDt));
+
+          // Advance the timeline. Geometry is re-evaluated and re-uploaded
+          // every frame while playing; the React time state is throttled so
+          // the editor UI stays responsive.
+          if (timelinePlayingRef.current) {
+            const timeline = state.document.timeline;
+            const duration = Math.max(0.1, timeline.duration);
+            let nextTime = timelineTimeRef.current + frameDt * Math.max(0.1, timeline.speed);
+            let reachedEnd = false;
+            if (nextTime >= duration) {
+              if (timeline.loop) {
+                nextTime = nextTime % duration;
+              } else {
+                nextTime = duration;
+                reachedEnd = true;
+              }
+            }
+            timelineTimeRef.current = nextTime;
+            dirtyRef.current = true;
+            previewDirtyRef.current = true;
+            if (reachedEnd) {
+              timelineEndRef.current();
+            } else if (now - timelineUiAtRef.current >= 50) {
+              timelineUiAtRef.current = now;
+              setTimelineTime(nextTime);
+            }
+          }
+
+          if (state.fullscreenPreview) {
+            const keys = fullscreenKeysRef.current;
+            const forwardInput =
+              (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+              (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+            const rightInput =
+              (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) -
+              (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+            const upInput = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+            if ((forwardInput !== 0 || rightInput !== 0 || upInput !== 0) && frameDt > 0) {
+              const speed =
+                3.2 * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.5 : 1);
+              fullscreenFlyRef.current = moveFreeCamera(
+                fullscreenFlyRef.current,
+                { forward: forwardInput, right: rightInput, up: upInput },
+                speed,
+                frameDt,
+              );
+            }
+            const overlay = fullscreenOverlayRef.current;
+            if (overlay) {
+              const fly = fullscreenFlyRef.current;
+              overlay.dataset.camera = `${fly.position
+                .map((value) => value.toFixed(3))
+                .join(',')};${fly.yaw.toFixed(3)};${fly.pitch.toFixed(3)}`;
+            }
+          }
+
           if (dirtyRef.current) {
             const evaluated: EvaluatedDocument = evaluateEditorDocument(buffer, state.document, {
               mode: renderMode,
               activePlaneId: state.activePlaneId,
               selectedStrokes: state.fullscreenPreview ? [] : state.selectedStrokes,
               includeGuides: !state.fullscreenPreview,
+              timelineTime: timelineTimeRef.current,
             });
             renderer.setGeometry(buffer);
             pickRef.current = evaluated.pickSegments;
             evaluationRef.current = evaluated;
             dirtyRef.current = false;
-            setEvalInfo({
-              lineSegments: evaluated.lineSegments,
-              strokeCount: evaluated.strokeCount,
-              errors: evaluated.errors,
-            });
+            const previous = evalInfoRef.current;
+            if (
+              previous.lineSegments !== evaluated.lineSegments ||
+              previous.strokeCount !== evaluated.strokeCount ||
+              previous.errors.length !== evaluated.errors.length ||
+              previous.errors.some((error, index) => error !== evaluated.errors[index])
+            ) {
+              const nextInfo = {
+                lineSegments: evaluated.lineSegments,
+                strokeCount: evaluated.strokeCount,
+                errors: evaluated.errors,
+              };
+              evalInfoRef.current = nextInfo;
+              setEvalInfo(nextInfo);
+            }
           }
 
           const activePlane =
             state.document.planes.find((plane) => plane.id === state.activePlaneId) ??
             state.document.planes[0];
           if (!activePlane) return;
-          const pose = computeEditorCameraPose(
-            renderMode,
-            canvas.width,
-            canvas.height,
-            activePlane,
-            state.fullscreenPreview ? fullscreenViewRef.current : viewRef.current,
-          );
+          const pose = state.fullscreenPreview
+            ? computeFreeCameraPose(
+                canvas.width,
+                canvas.height,
+                fullscreenFlyRef.current,
+              )
+            : computeEditorCameraPose(
+                renderMode,
+                canvas.width,
+                canvas.height,
+                activePlane,
+                viewRef.current,
+              );
           viewProjRef.current = pose.viewProj;
           renderer.renderToCanvas(pose.viewProj, { time: 0, bloom: true });
 
@@ -1089,6 +1425,7 @@ export default function EditorApp() {
                 activePlaneId: state.activePlaneId,
                 selectedStrokes: [],
                 includeGuides: false,
+                timelineTime: timelineTimeRef.current,
               });
               previewRenderer.setGeometry(previewBuffer);
               previewDirtyRef.current = false;
@@ -1581,6 +1918,14 @@ export default function EditorApp() {
     return findObjectEverywhere(document, selectedObjectIds[0]);
   }, [document, selectedObjectIds]);
   const primaryObject = primarySelection?.object;
+  const timelineEvaluation = useMemo(
+    () => evaluateTimeline(document, timelineTime),
+    [document, timelineTime],
+  );
+  const primaryResolvedObject = useMemo(() => {
+    if (!primaryObject) return undefined;
+    return tryResolveObjectForTimeline(primaryObject, timelineEvaluation).object;
+  }, [primaryObject, timelineEvaluation]);
   const firstSelectedStrokeStyle = useMemo(
     () => selectedStyleFor(document, selectedStrokes[0]),
     [document, selectedStrokes],
@@ -2085,6 +2430,12 @@ export default function EditorApp() {
       lastRepeatRef.current = null;
       setCommandLog([]);
       setConsoleTab('script');
+      setTimelineOpen(false);
+      timelinePlayingRef.current = false;
+      setTimelinePlaying(false);
+      timelineTimeRef.current = 0;
+      setTimelineTime(0);
+      timelineUiAtRef.current = 0;
       appendConsole([`已打开工程：${result.path}`]);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -2697,6 +3048,7 @@ export default function EditorApp() {
     const startSelectionIds = selectedObjectIds;
     const outcome = executeProgram(source, document, activePlaneId, {
       selection: selectedObjectIds,
+      timelineTime: timelineTimeRef.current,
     });
     if (outcome.document !== document) setDocument(outcome.document);
     setActivePlaneId(outcome.activePlaneId);
@@ -2743,6 +3095,7 @@ export default function EditorApp() {
     }
     const outcome = executeProgram(commandSource, document, activePlaneId, {
       selection: selectedObjectIds,
+      timelineTime: timelineTimeRef.current,
     });
     if (outcome.document !== document) setDocument(outcome.document);
     setActivePlaneId(outcome.activePlaneId);
@@ -2823,7 +3176,7 @@ export default function EditorApp() {
       source,
       document,
       activePlaneId,
-      { selection: selectedObjectIds, choice },
+      { selection: selectedObjectIds, choice, timelineTime: timelineTimeRef.current },
     );
     if (outcome.document !== document) setDocument(outcome.document);
     setActivePlaneId(outcome.activePlaneId);
@@ -2954,6 +3307,7 @@ export default function EditorApp() {
     const outcome = executeProgram(recipe.source, document, activePlaneId, {
       selection: selectedObjectIds,
       choice,
+      timelineTime: timelineTimeRef.current,
     });
     if (outcome.document !== document) setDocument(outcome.document);
     setActivePlaneId(outcome.activePlaneId);
@@ -2992,6 +3346,9 @@ export default function EditorApp() {
       return;
     }
     fullscreenPreviewRef.current = false;
+    fullscreenKeysRef.current.clear();
+    fullscreenDragRef.current = null;
+    setFullscreenDragging(false);
     setFullscreenPreview(false);
     if (window.svg3der?.setFullscreen) {
       void window.svg3der.setFullscreen(false).catch(() => {
@@ -3008,6 +3365,18 @@ export default function EditorApp() {
       mode === '3d'
         ? { ...viewRef.current }
         : { ...previewViewRef.current };
+    const initialFly = createFreeCameraFromView(fullscreenViewRef.current);
+    fullscreenFlyInitialRef.current = {
+      ...initialFly,
+      position: [...initialFly.position] as [number, number, number],
+    };
+    fullscreenFlyRef.current = {
+      ...initialFly,
+      position: [...initialFly.position] as [number, number, number],
+    };
+    fullscreenKeysRef.current.clear();
+    fullscreenDragRef.current = null;
+    setFullscreenDragging(false);
     fullscreenPreviewRef.current = true;
     setFullscreenPreview(true);
     if (window.svg3der?.setFullscreen) {
@@ -3022,6 +3391,145 @@ export default function EditorApp() {
   const toggleFullscreenPreview = (): void => {
     if (fullscreenPreviewRef.current) exitFullscreenPreview();
     else enterFullscreenPreview();
+  };
+
+  const resetFullscreenCamera = (): void => {
+    fullscreenFlyRef.current = {
+      ...fullscreenFlyInitialRef.current,
+      position: [...fullscreenFlyInitialRef.current.position] as [number, number, number],
+    };
+  };
+
+  const seekTimelineTo = (time: number): void => {
+    const next = clampTimelineTime(time, document.timeline);
+    timelineTimeRef.current = next;
+    setTimelineTime(next);
+    dirtyRef.current = true;
+    previewDirtyRef.current = true;
+  };
+
+  const toggleTimelinePlayback = (): void => {
+    if (timelinePlayingRef.current) {
+      timelinePlayingRef.current = false;
+      setTimelinePlaying(false);
+      setTimelineTime(timelineTimeRef.current);
+      return;
+    }
+    const duration = Math.max(0.1, document.timeline.duration);
+    let start = timelineTimeRef.current;
+    if (start >= duration - 1e-6) start = 0;
+    timelineTimeRef.current = start;
+    setTimelineTime(start);
+    timelinePlayingRef.current = true;
+    setTimelinePlaying(true);
+    timelineUiAtRef.current = performance.now();
+    dirtyRef.current = true;
+    previewDirtyRef.current = true;
+  };
+
+  const resetTimelineToStart = (): void => {
+    seekTimelineTo(0);
+  };
+
+  const handleTimelineDurationChange = (duration: number): void => {
+    runUiCommand(`timeline set duration=${commandNumber(duration)}`, {
+      summary: '设置时间轴时长',
+      mergeKey: 'timeline-settings',
+    });
+  };
+
+  const handleTimelineLoopChange = (loop: boolean): void => {
+    runUiCommand(`timeline set loop=${loop ? 'true' : 'false'}`, {
+      summary: '设置时间轴循环',
+      mergeKey: 'timeline-settings',
+    });
+  };
+
+  const handleTimelineSpeedChange = (speed: number): void => {
+    runUiCommand(`timeline set speed=${commandNumber(speed)}`, {
+      summary: '设置时间轴速度',
+      mergeKey: 'timeline-settings',
+    });
+  };
+
+  const handleApplyTimelineProgram = (
+    source: string,
+  ): { ok: boolean; error?: string } => {
+    const outcome = runUiCommand(formatTimelineProgramCommand(source), {
+      summary: '应用时间程序',
+      mergeKey: 'timeline-program',
+    });
+    if (outcome.error) return { ok: false, error: outcome.error };
+    dirtyRef.current = true;
+    previewDirtyRef.current = true;
+    return { ok: true };
+  };
+
+  const toggleTimelineOpen = (): void => {
+    setTimelineOpen((previous) => !previous);
+  };
+
+  // Playback footer: the render loop calls this once when a non-looping
+  // timeline reaches its end. In fullscreen preview that also leaves
+  // fullscreen, as requested; in the editor the playhead stops at the end.
+  timelineEndRef.current = () => {
+    timelinePlayingRef.current = false;
+    setTimelinePlaying(false);
+    const duration = Math.max(0.1, document.timeline.duration);
+    timelineTimeRef.current = duration;
+    setTimelineTime(duration);
+    dirtyRef.current = true;
+    previewDirtyRef.current = true;
+    if (fullscreenPreviewRef.current) exitFullscreenPreview();
+  };
+
+  const onFullscreenPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    if (event.button !== 0 && event.button !== 2) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    fullscreenDragRef.current = {
+      pointerId: event.pointerId,
+      lastX: event.clientX,
+      lastY: event.clientY,
+    };
+    setFullscreenDragging(true);
+  };
+
+  const onFullscreenPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    const drag = fullscreenDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.lastX;
+    const dy = event.clientY - drag.lastY;
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+    if (dx === 0 && dy === 0) return;
+    // FPS-style drag: drag right looks right, drag up looks up.
+    fullscreenFlyRef.current = rotateFreeCamera(
+      fullscreenFlyRef.current,
+      -dx * 0.0026,
+      -dy * 0.0026,
+    );
+  };
+
+  const finishFullscreenPointer = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    if (fullscreenDragRef.current?.pointerId !== event.pointerId) return;
+    fullscreenDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setFullscreenDragging(false);
+  };
+
+  const onFullscreenContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    event.preventDefault();
   };
 
   const handleNewProject = (): void => {
@@ -3041,6 +3549,12 @@ export default function EditorApp() {
     setCommandLog([]);
     setConsoleTab('script');
     setConsoleOpen(false);
+    setTimelineOpen(false);
+    timelinePlayingRef.current = false;
+    setTimelinePlaying(false);
+    timelineTimeRef.current = 0;
+    setTimelineTime(0);
+    timelineUiAtRef.current = 0;
     setConsoleLines([...INITIAL_CONSOLE, '已新建工程。']);
     setCommandSource('');
     viewRef.current = createDefaultCameraView();
@@ -3125,6 +3639,9 @@ export default function EditorApp() {
           setConsoleTab('commands');
         }
         break;
+      case 'view:toggle-timeline':
+        toggleTimelineOpen();
+        break;
       case 'view:fullscreen-preview':
         toggleFullscreenPreview();
         break;
@@ -3159,6 +3676,9 @@ export default function EditorApp() {
     const unsubscribe = window.svg3der?.onFullscreenChange?.((isFullscreen) => {
       if (!isFullscreen && fullscreenPreviewRef.current) {
         fullscreenPreviewRef.current = false;
+        fullscreenKeysRef.current.clear();
+        fullscreenDragRef.current = null;
+        setFullscreenDragging(false);
         setFullscreenPreview(false);
       }
     });
@@ -3619,6 +4139,12 @@ export default function EditorApp() {
     exitFullscreenPreview: () => {
       exitFullscreenPreview();
     },
+    toggleTimelinePlayback: () => {
+      toggleTimelinePlayback();
+    },
+    resetFullscreenCamera: () => {
+      resetFullscreenCamera();
+    },
   };
 
   if (!activePlane) {
@@ -3681,6 +4207,15 @@ export default function EditorApp() {
             title="多行脚本与运行日志（Space 打开单行快速命令）"
           >
             脚本
+          </button>
+          <button
+            className={`editor-button editor-button-ghost editor-top-timeline ${
+              timelineOpen ? 'is-active' : ''
+            }`}
+            onClick={toggleTimelineOpen}
+            title="时间轴：播放/暂停、时间程序与变量"
+          >
+            时间轴{timelinePlaying ? ' ●' : ''}
           </button>
           <button className="editor-button editor-button-ghost" onClick={recenterView} title="只重置平移/旋转，保留缩放">
             归中
@@ -3986,7 +4521,9 @@ export default function EditorApp() {
       </aside>
 
       <main
-        className={`editor-center ${consoleOpen ? 'is-console-open' : ''} ${
+        className={`editor-center ${timelineOpen ? 'has-timeline' : ''} ${
+          consoleOpen ? 'is-console-open' : ''
+        } ${
           consoleOpen && consoleTab === 'commands' ? 'is-commandlog-open' : ''
         }`}
       >
@@ -4202,6 +4739,23 @@ export default function EditorApp() {
             </div>
           )}
         </div>
+
+        {timelineOpen && (
+          <TimelinePanel
+            timeline={document.timeline}
+            time={timelineTime}
+            playing={timelinePlaying}
+            evaluation={timelineEvaluation}
+            onApplyProgram={handleApplyTimelineProgram}
+            onDurationChange={handleTimelineDurationChange}
+            onLoopChange={handleTimelineLoopChange}
+            onSpeedChange={handleTimelineSpeedChange}
+            onTogglePlay={toggleTimelinePlayback}
+            onReset={resetTimelineToStart}
+            onSeek={seekTimelineTo}
+            onClose={() => setTimelineOpen(false)}
+          />
+        )}
 
         {consoleOpen && (
         <section className="editor-console">
@@ -4474,7 +5028,7 @@ export default function EditorApp() {
               <div className="editor-selected-title">{objectLabel}</div>
               {referenceInfo && <div className="editor-reference">{referenceInfo}</div>}
               <div className="editor-equation" title="对象方程/解析描述">
-                {objectEquation(primaryObject, document)}
+                {objectEquation(primaryResolvedObject ?? primaryObject, document)}
               </div>
               <div className="editor-params">
                 {visibleParamDefinitions(primaryObject).map((definition) => (
@@ -4482,10 +5036,16 @@ export default function EditorApp() {
                     key={definition.key}
                     definition={definition}
                     value={primaryObject.params[definition.key] ?? definition.default}
+                    timeline={timelineEvaluation}
                     onChange={(value) => handleParamChange(definition.key, value)}
                   />
                 ))}
               </div>
+              <p className="editor-hint">
+                参数表达式：点击数值参数右侧的 <code>fx</code> 后可填写时间程序变量与{' '}
+                <code>time</code>（如 <code>a</code>、<code>a*2</code>、<code>sin(time)</code>）。
+                时间程序在顶栏“时间轴”中编辑与应用。
+              </p>
               <div className="editor-subhead">对象默认样式（线段默认白色细线）</div>
               <StyleEditor style={primaryObject.style} onChange={handleObjectStyle} />
             </>
@@ -4545,11 +5105,45 @@ export default function EditorApp() {
       </aside>
       {fullscreenPreview && (
         <div
-          className="editor-fullscreen-overlay"
-          onClick={() => exitFullscreenPreview()}
-          title="点击退出全屏预览"
+          ref={fullscreenOverlayRef}
+          className={`editor-fullscreen-overlay${fullscreenDragging ? ' is-dragging' : ''}`}
+          onPointerDown={onFullscreenPointerDown}
+          onPointerMove={onFullscreenPointerMove}
+          onPointerUp={finishFullscreenPointer}
+          onPointerCancel={finishFullscreenPointer}
+          onContextMenu={onFullscreenContextMenu}
         >
-          <div className="editor-fullscreen-hint">全屏预览 · 点击或按 Esc / F11 退出</div>
+          <div className="editor-fullscreen-hint">
+            拖动转向 · WASD 移动 · Q/E 升降 · Shift 加速 · 滚轮前后 · 空格 播放/暂停 · R 重置镜头 · Esc/F11 退出
+          </div>
+          <div className="editor-fullscreen-toolbar">
+            <button
+              type="button"
+              className="editor-button editor-button-small editor-fullscreen-play"
+              onClick={toggleTimelinePlayback}
+            >
+              {timelinePlaying ? '暂停' : '播放'}
+            </button>
+            <span className="editor-fullscreen-time">
+              {timelineTime.toFixed(2)} / {document.timeline.duration.toFixed(2)}s
+            </span>
+            <button
+              type="button"
+              className="editor-button editor-button-ghost editor-button-small editor-fullscreen-reset-camera"
+              onClick={resetFullscreenCamera}
+              title="重置镜头 (R)"
+            >
+              重置镜头
+            </button>
+            <button
+              type="button"
+              className="editor-button editor-button-ghost editor-button-small editor-fullscreen-exit"
+              onClick={exitFullscreenPreview}
+              title="退出全屏 (Esc / F11)"
+            >
+              退出全屏
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -36,6 +36,8 @@ import { getPlaneFrame, localPointToWorld } from './planeFrame';
 import { computePlaneIntersectionSegments } from './planeIntersections';
 import type { PlaneIntersectionSegment } from './planeIntersections';
 import { colorToEmission, resolveStrokeStyle } from './style';
+import { evaluateTimeline, resolveObjectForTimeline } from './timeline';
+import type { TimelineEvaluation } from './timeline';
 
 export interface EditorEvaluateOptions {
   mode: ViewMode;
@@ -43,6 +45,8 @@ export interface EditorEvaluateOptions {
   selectedStrokes: SelectedStroke[];
   /** Editing guides are visible by default; previews/final render pass false. */
   includeGuides?: boolean;
+  /** Timeline playhead in seconds; variables are evaluated from document.timeline. */
+  timelineTime?: number;
 }
 
 interface PlaneEvaluation {
@@ -316,6 +320,7 @@ function evaluatePlane(
   activePlaneId: string,
   includeGuides: boolean,
   planeIntersectionSegments: ReadonlyMap<string, PlaneIntersectionSegment>,
+  timeline: TimelineEvaluation,
 ): { evaluation: PlaneEvaluation; strokeCount: number } {
   const frame = getPlaneFrame(plane);
   const strokesById = new Map<string, LocalStroke[]>();
@@ -406,12 +411,13 @@ function evaluatePlane(
     return { start, end, length: line.tMax - line.tMin };
   };
 
-  function evaluateObject(object: EditorObject): LocalStroke[] {
-    const cached = strokesById.get(object.id);
+  function evaluateObject(rawObject: EditorObject): LocalStroke[] {
+    const cached = strokesById.get(rawObject.id);
     if (cached) return cached;
-    if (evaluating.has(object.id)) throw new Error('对象引用形成循环。');
-    evaluating.add(object.id);
+    if (evaluating.has(rawObject.id)) throw new Error('对象引用形成循环。');
+    evaluating.add(rawObject.id);
     try {
+      const object = resolveObjectForTimeline(rawObject, timeline);
       let rawStrokes: LocalStroke[] = [];
       const rawPoints: Array<[number, number]> = [];
       let pointCoordinate: [number, number] | null = null;
@@ -979,7 +985,10 @@ function evaluatePlane(
           ];
         }
       } else {
-        rawStrokes = buildPrimitiveStrokes(object);
+        rawStrokes = buildPrimitiveStrokes(object, {
+          time: timeline.time,
+          variables: timeline.variables,
+        });
         if (object.type === 'point') {
           pointCoordinate = [
             numericParam(object, 'x', 0),
@@ -1034,14 +1043,14 @@ function evaluatePlane(
       }
       return strokes;
     } catch (error) {
-      recordError(object, error);
-      strokesById.set(object.id, []);
-      pointsById.set(object.id, []);
-      pointCoordsById.delete(object.id);
-      analyticById.delete(object.id);
+      recordError(rawObject, error);
+      strokesById.set(rawObject.id, []);
+      pointsById.set(rawObject.id, []);
+      pointCoordsById.delete(rawObject.id);
+      analyticById.delete(rawObject.id);
       return [];
     } finally {
-      evaluating.delete(object.id);
+      evaluating.delete(rawObject.id);
     }
   }
 
@@ -1127,6 +1136,10 @@ export function evaluateEditorDocument(
   buffer.reset();
   const includeGuides = options.includeGuides !== false;
   const errors: string[] = [];
+  const timeline = evaluateTimeline(document, options.timelineTime ?? 0);
+  if (!timeline.ok) {
+    errors.push(`时间程序：${timeline.error ?? '存在错误。'}`);
+  }
   const pickSegments: PickSegment[] = [];
   const planes =
     options.mode === '2d'
@@ -1147,6 +1160,7 @@ export function evaluateEditorDocument(
       options.activePlaneId,
       includeGuides,
       planeIntersectionSegments,
+      timeline,
     );
     planeEvaluations.set(plane.id, evaluation);
     strokeCount += planeStrokeCount;

@@ -1,6 +1,6 @@
 {
   "name": "svg3der",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "SVG3DER — a procedural, dynamic 3D magic-circle editor and renderer.",
   "license": "MIT",
@@ -26,6 +26,9 @@
     "screenshot": "pnpm build && node scripts/launch-electron.mjs --still --fullscreen --screenshot=artifacts/preview-final.png --screenshot-delay=4000",
     "screenshot:editor": "pnpm build && node scripts/launch-electron.mjs --screenshot=artifacts/editor.png --screenshot-delay=5000",
     "test:editor": "node scripts/test-editor.mjs",
+    "test:timeline": "node scripts/test-timeline-program.mjs",
+    "test:camera": "node scripts/test-camera-fly.mjs",
+    "test": "node scripts/test-editor.mjs && node scripts/test-timeline-program.mjs && node scripts/test-camera-fly.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
   "dependencies": {

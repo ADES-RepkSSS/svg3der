@@ -18,6 +18,13 @@ import {
 import { evaluateEditorDocument } from './evaluate';
 import type { EditorDocument, EditorObject, EvaluatedPlane, ObjectType } from './model';
 
+/**
+ * Timeline playhead for geometry queries during a synchronous command run.
+ * Set by tryRunGeometryCommand from the command context; commands never run
+ * concurrently, so a module slot keeps the many evaluation call sites simple.
+ */
+let geometryTimelineTime: number | undefined;
+
 const POINT_TYPES = new Set<ObjectType>([
   'point',
   'intersectionPoint',
@@ -196,6 +203,7 @@ function evaluatePlaneForGeometry(
     mode: '2d',
     activePlaneId: planeId,
     selectedStrokes: [],
+    timelineTime: geometryTimelineTime,
   });
   const data = evaluated.planeData.get(planeId);
   if (!data) {
@@ -854,6 +862,7 @@ export function tryRunGeometryCommand(
   activePlaneId: string,
   context: CommandContext,
 ): CommandOutcome | null {
+  geometryTimelineTime = context.timelineTime;
   const command = tokens[0]?.toLowerCase();
   if (!command || !GEOMETRY_COMMANDS.has(command)) return null;
   const parsed = parseName(tokens.slice(1));
@@ -1048,6 +1057,7 @@ export function tryRunGeometryCommand(
       mode: '2d',
       activePlaneId,
       selectedStrokes: [],
+      timelineTime: geometryTimelineTime,
     });
     const planeData = evaluated.planeData.get(activePlaneId);
     if (!planeData) return errorOutcome(document, activePlaneId, '当前平面求值失败。');

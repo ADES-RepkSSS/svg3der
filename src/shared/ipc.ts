@@ -54,6 +54,7 @@ export const MENU_ACTIONS = [
   'view:toggle-preview',
   'view:toggle-script',
   'view:toggle-commands',
+  'view:toggle-timeline',
   'view:fullscreen-preview',
   'view:recenter',
   'view:reset',

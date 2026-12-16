@@ -1240,6 +1240,7 @@
 .editor-app.is-fullscreen-preview .editor-preview,
 .editor-app.is-fullscreen-preview .editor-view-hint,
 .editor-app.is-fullscreen-preview .editor-console,
+.editor-app.is-fullscreen-preview .editor-timeline,
 .editor-app.is-fullscreen-preview .editor-command-backdrop {
   display: none !important;
 }
@@ -1259,11 +1260,19 @@
   inset: 0;
   z-index: 1000;
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
   padding-bottom: 22px;
   background: transparent;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.editor-fullscreen-overlay.is-dragging {
+  cursor: grabbing;
 }
 
 .editor-fullscreen-hint {
@@ -1276,4 +1285,348 @@
   letter-spacing: 0.04em;
   opacity: 0.72;
   pointer-events: none;
+}
+
+/* ---- Timeline panel ---------------------------------------------------- */
+
+.editor-center.has-timeline {
+  grid-template-rows: minmax(0, 1fr) 252px;
+}
+
+.editor-center.has-timeline.is-console-open {
+  grid-template-rows: minmax(0, 1fr) 252px 154px;
+}
+
+.editor-center.has-timeline.is-console-open.is-commandlog-open {
+  grid-template-rows: minmax(0, 1fr) 252px 280px;
+}
+
+.editor-timeline {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid #1d1d20;
+  background: #090909;
+}
+
+.editor-timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid #171719;
+}
+
+.editor-timeline-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: #c9c7ce;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.editor-timeline-title small {
+  color: #77757d;
+  font-size: 9.5px;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-timeline-playback {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #171719;
+  min-width: 0;
+}
+
+.editor-timeline-play {
+  min-width: 44px;
+}
+
+.editor-timeline-time {
+  min-width: 78px;
+  color: #d8d6dc;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.editor-timeline-scrub {
+  flex: 1 1 auto;
+  min-width: 60px;
+  accent-color: #ffb15f;
+}
+
+.editor-timeline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #85838b;
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.editor-timeline-field input[type="number"],
+.editor-timeline-field select {
+  height: 24px;
+  padding: 2px 4px;
+  border: 1px solid #29292d;
+  border-radius: 5px;
+  color: #d5d4d9;
+  background: #050505;
+  font-size: 10px;
+  outline: none;
+}
+
+.editor-timeline-duration {
+  width: 58px;
+}
+
+.editor-timeline-speed {
+  width: 58px;
+}
+
+.editor-timeline-loop-label {
+  gap: 4px;
+  cursor: pointer;
+}
+
+.editor-timeline-loop {
+  accent-color: #ffb15f;
+}
+
+.editor-timeline-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(210px, 0.9fr);
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  padding: 7px 10px 8px;
+}
+
+.editor-timeline-program,
+.editor-timeline-variables {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-timeline-variables {
+  padding-left: 10px;
+  border-left: 1px solid #1b1b1e;
+}
+
+.editor-timeline-program-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 22px;
+  color: #aaa8af;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.editor-timeline-program-head > span:first-child {
+  flex: 1;
+}
+
+.editor-timeline-apply-state {
+  color: #77757d;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.editor-timeline-apply-state.is-dirty {
+  color: #ffcf9a;
+}
+
+.editor-timeline-apply {
+  min-width: 42px;
+}
+
+.editor-timeline-program-input {
+  flex: 1;
+  min-height: 58px;
+  width: 100%;
+  resize: none;
+  padding: 6px 7px;
+  border: 1px solid #232327;
+  border-radius: 6px;
+  color: #d7d5db;
+  background: #040404;
+  outline: none;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.editor-timeline-program-input:focus {
+  border-color: rgba(255, 177, 95, 0.38);
+}
+
+.editor-timeline-program-foot {
+  flex: 0 0 auto;
+  color: #737179;
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+.editor-timeline-program-foot code {
+  color: #bfbdc4;
+}
+
+.editor-timeline-issues {
+  flex: 0 0 auto;
+  max-height: 44px;
+  overflow-y: auto;
+  color: #ff8174;
+  font-size: 9.5px;
+  line-height: 1.4;
+}
+
+.editor-timeline-issue {
+  overflow-wrap: anywhere;
+}
+
+.editor-timeline-var-count {
+  color: #77757d;
+  font-size: 9px;
+}
+
+.editor-timeline-variable-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.editor-timeline-empty {
+  margin: 2px 0;
+  color: #77757d;
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.editor-timeline-variable {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid #141416;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+}
+
+.editor-timeline-variable code {
+  color: #ffcf9a;
+}
+
+.editor-timeline-variable span {
+  color: #d5d4d9;
+}
+
+.editor-timeline-end-note {
+  flex: 0 0 auto;
+  color: #77757d;
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+/* ---- Timeline fullscreen toolbar -------------------------------------- */
+
+.editor-fullscreen-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.66);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.editor-fullscreen-time {
+  min-width: 86px;
+  color: #d5d3d9;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  text-align: center;
+}
+
+.editor-fullscreen-toolbar button {
+  cursor: pointer;
+}
+
+/* ---- Numeric parameter fx expressions --------------------------------- */
+
+.editor-param-fx {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border: 1px solid #2c2c31;
+  border-radius: 5px;
+  color: #8d8b93;
+  background: #101012;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 9px;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.editor-param-fx:hover {
+  color: #ffcf9a;
+  border-color: rgba(255, 177, 95, 0.35);
+}
+
+.editor-param-fx.is-active {
+  color: #ffcf9a;
+  border-color: rgba(255, 177, 95, 0.45);
+  background: rgba(255, 177, 95, 0.1);
+}
+
+.editor-param-fx:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.editor-param-expression-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
+}
+
+.editor-param-expression-control .editor-param-expression-input {
+  min-width: 0;
+}
+
+.editor-param-eval {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: #8d8b93;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 9px;
+  overflow-wrap: anywhere;
+}
+
+.editor-param-eval.is-error {
+  color: #ff8174;
+}
+
+.editor-param[data-param-mode="expression"] {
+  align-items: start;
+}
+
+.editor-param[data-param-mode="expression"] > span {
+  padding-top: 5px;
 }

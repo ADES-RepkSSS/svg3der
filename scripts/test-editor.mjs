@@ -50,6 +50,7 @@ try {
   );
   const commandScript = await server.ssrLoadModule('/src/renderer/editor/commandScript.ts');
   const projectModule = await server.ssrLoadModule('/src/renderer/editor/project.ts');
+  const timelineModule = await server.ssrLoadModule('/src/renderer/editor/timeline.ts');
   const buffer = new geometry.GeometryBuffer();
   const initial = documentModule.createDefaultDocument();
 
@@ -1919,6 +1920,213 @@ try {
     ).length,
     0,
   );
+
+  // --- Timeline program, fx parameter expressions and time-driven geometry ---
+  assert.equal(initial.timeline.duration, 10);
+  assert.equal(initial.timeline.loop, false);
+  assert.equal(initial.timeline.speed, 1);
+  assert.equal(initial.timeline.program, '');
+
+  let timelineDoc = documentModule.createDefaultDocument();
+  let timelineOutcome = commands.executeProgram(
+    'timeline set duration=6 loop=false speed=2',
+    timelineDoc,
+    'plane-main',
+  );
+  assert.equal(timelineOutcome.error, undefined, timelineOutcome.error);
+  timelineDoc = timelineOutcome.document;
+  assert.equal(timelineDoc.timeline.duration, 6);
+  assert.equal(timelineDoc.timeline.speed, 2);
+  const badTimelineSet = commands.executeProgram(
+    'timeline set duration=-1',
+    timelineDoc,
+    'plane-main',
+  );
+  assert.ok(badTimelineSet.error);
+  const badTimelineLoop = commands.executeProgram(
+    'timeline set loop=maybe',
+    timelineDoc,
+    'plane-main',
+  );
+  assert.ok(badTimelineLoop.error);
+
+  const timelineProgram = [
+    '# "quoted" comment stays safe in the encoded command',
+    'amp = 0.4 + 0.3 * sin(time)',
+    'if time > 3 {',
+    '  amp = 1.2',
+    '}',
+    'phase = amp * 0.5',
+  ].join('\n');
+  timelineOutcome = commands.executeProgram(
+    timelineModule.formatTimelineProgramCommand(timelineProgram),
+    timelineDoc,
+    'plane-main',
+  );
+  assert.equal(timelineOutcome.error, undefined, timelineOutcome.error);
+  timelineDoc = timelineOutcome.document;
+  assert.equal(timelineDoc.timeline.program, timelineProgram);
+  const timelineAt2 = timelineModule.evaluateTimeline(timelineDoc, 2);
+  assert.equal(timelineAt2.ok, true, timelineAt2.error);
+  assert.deepEqual(timelineAt2.variableNames, ['amp', 'phase']);
+  const expectedAmp2 = 0.4 + 0.3 * Math.sin(2);
+  assert.ok(Math.abs(timelineAt2.variables.amp - expectedAmp2) < 1e-9);
+  assert.ok(Math.abs(timelineAt2.variables.phase - expectedAmp2 * 0.5) < 1e-9);
+  const timelineAt4 = timelineModule.evaluateTimeline(timelineDoc, 4);
+  assert.equal(timelineAt4.ok, true, timelineAt4.error);
+  assert.ok(Math.abs(timelineAt4.variables.amp - 1.2) < 1e-9);
+  assert.ok(
+    Math.abs(timelineModule.evaluateTimeline(timelineDoc, 2).variables.amp - expectedAmp2) <
+      1e-9,
+    'timeline evaluation must be deterministic across runs',
+  );
+  const badProgramOutcome = commands.executeProgram(
+    timelineModule.formatTimelineProgramCommand('if time > {'),
+    timelineDoc,
+    'plane-main',
+  );
+  assert.ok(badProgramOutcome.error, 'invalid timeline program must be rejected');
+  assert.equal(badProgramOutcome.document.timeline.program, timelineProgram);
+
+  // Free objects and fx numeric params.
+  let fxProgram = commands.executeProgram(
+    [
+      'add circle name=tlCircle cx=0 cy=0 radius=1',
+      'set tlCircle radius=amp',
+      'add point name=orbit x=0 y=0',
+      'set orbit x="sin(time) * 2" y=0.5',
+      'add parametric name=para xExpr=amp yExpr="sin(t)" segments=32',
+    ].join('\n'),
+    timelineDoc,
+    'plane-main',
+  );
+  assert.equal(fxProgram.error, undefined, fxProgram.error);
+  timelineDoc = fxProgram.document;
+  const tlCircle = documentModule.findObjectEverywhere(timelineDoc, 'tlCircle').object;
+  const orbitPoint = documentModule.findObjectEverywhere(timelineDoc, 'orbit').object;
+  const paraCurve = documentModule.findObjectEverywhere(timelineDoc, 'para').object;
+  assert.equal(tlCircle.params.radius, 'amp');
+  assert.equal(orbitPoint.params.x, 'sin(time) * 2');
+  assert.equal(paraCurve.params.xExpr, 'amp');
+
+  const timelineEvalAt2 = evaluator.evaluateEditorDocument(buffer, timelineDoc, {
+    mode: '2d',
+    activePlaneId: 'plane-main',
+    selectedStrokes: [],
+    timelineTime: 2,
+  });
+  assert.equal(timelineEvalAt2.errors.length, 0, timelineEvalAt2.errors.join('\n'));
+  const timelinePlaneAt2 = timelineEvalAt2.planeData.get('plane-main');
+  const circleStrokeAt2 = timelinePlaneAt2.strokesByObject.get(tlCircle.id)?.[0];
+  assert.ok(circleStrokeAt2);
+  const circleRadiusAt2 = Math.max(
+    ...circleStrokeAt2.points.map(([x, y]) => Math.hypot(x, y)),
+  );
+  assert.ok(Math.abs(circleRadiusAt2 - expectedAmp2) < 1e-6);
+  const orbitCoordAt2 = timelinePlaneAt2.pointCoordsByObject.get(orbitPoint.id);
+  assert.ok(orbitCoordAt2);
+  assert.ok(Math.abs(orbitCoordAt2[0] - Math.sin(2) * 2) < 1e-9);
+  assert.equal(orbitCoordAt2[1], 0.5);
+  const paraStrokeAt2 = timelinePlaneAt2.strokesByObject.get(paraCurve.id)?.[0];
+  assert.ok(paraStrokeAt2);
+  assert.ok(Math.abs(paraStrokeAt2.points[0][0] - expectedAmp2) < 1e-9);
+  assert.ok(Math.abs(paraStrokeAt2.points[0][1]) < 1e-9);
+
+  const timelineEvalAt4 = evaluator.evaluateEditorDocument(buffer, timelineDoc, {
+    mode: '2d',
+    activePlaneId: 'plane-main',
+    selectedStrokes: [],
+    timelineTime: 4,
+  });
+  assert.equal(timelineEvalAt4.errors.length, 0, timelineEvalAt4.errors.join('\n'));
+  const timelinePlaneAt4 = timelineEvalAt4.planeData.get('plane-main');
+  const circleRadiusAt4 = Math.max(
+    ...(timelinePlaneAt4.strokesByObject.get(tlCircle.id)?.[0]?.points ?? [[0, 0]]).map(
+      ([x, y]) => Math.hypot(x, y),
+    ),
+  );
+  assert.ok(Math.abs(circleRadiusAt4 - 1.2) < 1e-6);
+  const paraXAt4 = timelinePlaneAt4.strokesByObject.get(paraCurve.id)?.[0]?.points[0]?.[0];
+  assert.ok(Math.abs(paraXAt4 - 1.2) < 1e-9);
+  const orbitCoordAt4 = timelinePlaneAt4.pointCoordsByObject.get(orbitPoint.id);
+  assert.ok(orbitCoordAt4);
+  assert.ok(Math.abs(orbitCoordAt4[0] - Math.sin(4) * 2) < 1e-9);
+
+  // A missing variable is a per-object evaluation error, not a crash.
+  const missingVarDoc = commands.executeProgram(
+    'set tlCircle radius=unknownVar',
+    timelineDoc,
+    'plane-main',
+  ).document;
+  const missingVarEval = evaluator.evaluateEditorDocument(buffer, missingVarDoc, {
+    mode: '2d',
+    activePlaneId: 'plane-main',
+    selectedStrokes: [],
+    timelineTime: 2,
+  });
+  assert.ok(missingVarEval.errors.some((message) => message.includes('unknownVar')));
+  // The unrelated point and curve still evaluate.
+  assert.ok(missingVarEval.planeData.get('plane-main').pointCoordsByObject.get(orbitPoint.id));
+
+  // Copy/paste keeps expression-valued numeric params; the pasted object uses
+  // the same timeline variables in its target plane.
+  let exprCopyDoc = commands.executeProgram(
+    'plane add name=exprTarget',
+    timelineDoc,
+    'plane-main',
+  ).document;
+  const exprTargetPlane = exprCopyDoc.planes.find((plane) => plane.name === 'exprTarget');
+  const exprBundle = commandScript.collectCopyBundle(exprCopyDoc, 'plane-main', [tlCircle.id]);
+  assert.equal(exprBundle.error, undefined, exprBundle.error);
+  const exprSerialized = commandScript.serializeCopyBundle(exprBundle.bundle, {
+    targetObjectNames: commandScript.targetObjectNames(exprCopyDoc, exprTargetPlane.id),
+    targetGroupNames: commandScript.targetGroupNames(exprCopyDoc, exprTargetPlane.id),
+  });
+  assert.ok(exprSerialized.commands.includes('radius=amp'));
+  const exprPaste = commands.executeProgram(
+    exprSerialized.commands,
+    exprCopyDoc,
+    exprTargetPlane.id,
+  );
+  assert.equal(exprPaste.error, undefined, exprPaste.error);
+  exprCopyDoc = exprPaste.document;
+  const exprTarget = exprCopyDoc.planes.find((plane) => plane.id === exprTargetPlane.id);
+  const exprCopiedCircle = exprTarget.objects.find((object) => object.name === tlCircle.name);
+  assert.ok(exprCopiedCircle);
+  assert.equal(exprCopiedCircle.params.radius, 'amp');
+  const exprCopyEval = evaluator.evaluateEditorDocument(buffer, exprCopyDoc, {
+    mode: '2d',
+    activePlaneId: exprTargetPlane.id,
+    selectedStrokes: [],
+    timelineTime: 2,
+  });
+  assert.equal(exprCopyEval.errors.length, 0, exprCopyEval.errors.join('\n'));
+  const exprCopiedRadius = Math.max(
+    ...(exprCopyEval.planeData
+      .get(exprTargetPlane.id)
+      .strokesByObject.get(exprCopiedCircle.id)?.[0]?.points ?? [[0, 0]]).map(([x, y]) =>
+      Math.hypot(x, y),
+    ),
+  );
+  assert.ok(Math.abs(exprCopiedRadius - expectedAmp2) < 1e-6);
+
+  // Timeline settings, program and fx params survive a project round trip.
+  const timelinePayload = projectModule.serializeProject(
+    timelineDoc,
+    'plane-main',
+    '2d',
+    { zoom: 1, panX: 0, panY: 0, yawOffset: 0, elevationOffset: 0 },
+  );
+  const parsedTimelineProject = projectModule.parseProject(timelinePayload);
+  assert.equal(parsedTimelineProject.document.timeline.duration, 6);
+  assert.equal(parsedTimelineProject.document.timeline.loop, false);
+  assert.equal(parsedTimelineProject.document.timeline.speed, 2);
+  assert.equal(parsedTimelineProject.document.timeline.program, timelineProgram);
+  const parsedCircle = documentModule.findObjectEverywhere(
+    parsedTimelineProject.document,
+    'tlCircle',
+  ).object;
+  assert.equal(parsedCircle.params.radius, 'amp');
 
   console.log(
     `Editor smoke OK: ${result.lineSegments} lines, ${result.pickSegments.length} pick segments, ${hinged.document.planes.length} planes, ${doc.planes[0].groups.length} group.`,

@@ -151,6 +151,7 @@ function buildMenuTemplate(): MenuItemConstructorOptions[] {
         actionMenuItem('3D 预览', 'view:toggle-preview'),
         actionMenuItem('脚本/日志', 'view:toggle-script'),
         actionMenuItem('命令记录', 'view:toggle-commands'),
+        actionMenuItem('时间轴', 'view:toggle-timeline'),
         actionMenuItem('全屏预览', 'view:fullscreen-preview', 'F11'),
         { type: 'separator' },
         actionMenuItem('归中', 'view:recenter'),

@@ -1,4 +1,5 @@
 import { compileExpression } from './expression';
+import type { TimelineEnvironment } from './timeline';
 import type { EditorObject, LocalPoint, LocalStroke, ObjectType } from './model';
 
 const TAU = Math.PI * 2;
@@ -77,7 +78,10 @@ function heartRadius(theta: number): number {
   return 2 - 2 * sinTheta + (sinTheta * Math.sqrt(Math.abs(Math.cos(theta)))) / (sinTheta + 1.4);
 }
 
-function primitiveStrokes(object: EditorObject): LocalStroke[] {
+function primitiveStrokes(
+  object: EditorObject,
+  timeline?: TimelineEnvironment,
+): LocalStroke[] {
   const type = object.type;
   switch (type) {
     case 'line': {
@@ -340,7 +344,11 @@ function primitiveStrokes(object: EditorObject): LocalStroke[] {
       const segments = clampInt(numberParam(object, 'segments', 720), 8, 16384);
       const xFn = compileExpression(stringParam(object, 'xExpr', 'cos(t)'));
       const yFn = compileExpression(stringParam(object, 'yExpr', 'sin(t)'));
-      const env = numericEnvironment(object);
+      const env = {
+        ...numericEnvironment(object),
+        ...(timeline?.variables ?? {}),
+        ...(timeline ? { time: timeline.time } : {}),
+      };
       const points: LocalPoint[] = [];
       for (let i = 0; i <= segments; i++) {
         const t = t0 + ((t1 - t0) * i) / segments;
@@ -363,7 +371,11 @@ function primitiveStrokes(object: EditorObject): LocalStroke[] {
       const t1 = numberParam(object, 't1', TAU);
       const segments = clampInt(numberParam(object, 'segments', 720), 8, 16384);
       const rFn = compileExpression(stringParam(object, 'rExpr', '1'));
-      const env = numericEnvironment(object);
+      const env = {
+        ...numericEnvironment(object),
+        ...(timeline?.variables ?? {}),
+        ...(timeline ? { time: timeline.time } : {}),
+      };
       const points: LocalPoint[] = [];
       for (let i = 0; i <= segments; i++) {
         const t = t0 + ((t1 - t0) * i) / segments;
@@ -389,7 +401,10 @@ function numericEnvironment(object: EditorObject): Record<string, number> {
   return env;
 }
 
-export function buildPrimitiveStrokes(object: EditorObject): LocalStroke[] {
+export function buildPrimitiveStrokes(
+  object: EditorObject,
+  timeline?: TimelineEnvironment,
+): LocalStroke[] {
   const derived: ObjectType[] = [
     'curvePoint',
     'intersectionPoint',
@@ -399,7 +414,7 @@ export function buildPrimitiveStrokes(object: EditorObject): LocalStroke[] {
     'connect',
   ];
   if (derived.includes(object.type)) return [];
-  return primitiveStrokes(object);
+  return primitiveStrokes(object, timeline);
 }
 
 export function markerStrokes(points: Array<[number, number]>, radius: number): LocalStroke[] {

@@ -96,8 +96,25 @@ export interface EditorGroup {
   scale: number;
 }
 
+/**
+ * Document-level animation timeline. The current playhead is session state
+ * (not saved in the undo stack or project file); duration, loop, speed and the
+ * per-frame mini-program are part of the document so they undo/save normally.
+ */
+export interface EditorTimeline {
+  /** Timeline length in seconds. */
+  duration: number;
+  /** Loop playback instead of stopping at the end. Defaults to off. */
+  loop: boolean;
+  /** Playback speed multiplier. */
+  speed: number;
+  /** Multi-line deterministic mini-program evaluated every frame. */
+  program: string;
+}
+
 export interface EditorDocument {
   planes: EditorPlane[];
+  timeline: EditorTimeline;
 }
 
 export interface SelectedStroke {

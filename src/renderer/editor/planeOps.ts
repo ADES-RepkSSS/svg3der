@@ -177,6 +177,7 @@ export function addPlaneFromLineAndPoint(
   lineObjectId: string,
   pointObjectId: string,
   angleDeg = 90,
+  timelineTime?: number,
 ): PlaneFromLinePointResult {
   const base = getPlane(document, basePlaneId);
   if (!base) throw new Error('当前平面不存在。');
@@ -197,6 +198,7 @@ export function addPlaneFromLineAndPoint(
     mode: '2d',
     activePlaneId: basePlaneId,
     selectedStrokes: [],
+    timelineTime,
   });
   const planeData = evaluated.planeData.get(basePlaneId);
   if (!planeData) throw new Error('当前平面求值失败，无法创建新平面。');

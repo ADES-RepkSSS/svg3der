@@ -1,7 +1,11 @@
 /**
  * Small deterministic math expression compiler used by expression-driven
- * editor curves. It intentionally does not use eval/new Function so the
- * Electron Content-Security-Policy can stay strict.
+ * editor curves and by the animation timeline program engine. It intentionally
+ * does not use eval/new Function so the Electron Content-Security-Policy can
+ * stay strict.
+ *
+ * The shared math tables (MATH_FUNCTIONS / MATH_CONSTANTS / MATH_FUNCTION_ARITY)
+ * are exported so timelineProgram.ts can reuse the exact same built-ins.
  */
 
 type Node =
@@ -17,7 +21,48 @@ type Token =
   | { kind: 'operator'; value: string; position: number }
   | { kind: 'end'; position: number };
 
-const FUNCTIONS: Record<string, (...args: number[]) => number> = {
+export type MathFunction = (...args: number[]) => number;
+
+export interface MathFunctionArity {
+  /** Minimum number of arguments accepted. */
+  min: number;
+  /** Maximum number of arguments accepted. */
+  max: number;
+}
+
+/**
+ * Numeric truthiness shared by expression helpers and timeline programs:
+ * zero and NaN are false, everything else (including infinities) is true.
+ * This matches JavaScript's ToBoolean for numbers.
+ */
+export function mathTruthy(value: number): boolean {
+  return value !== 0 && !Number.isNaN(value);
+}
+
+const mix: MathFunction = (a, b, t) => a + (b - a) * t;
+
+// Clamped smooth Hermite interpolation, matching the usual GLSL smoothstep
+// definition. A degenerate range falls back to a hard step at edge0.
+const smoothstep: MathFunction = (edge0, edge1, x) => {
+  if (edge0 === edge1) return x < edge0 ? 0 : 1;
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+};
+
+const ifelse: MathFunction = (condition, whenTrue, whenFalse) =>
+  mathTruthy(condition) ? whenTrue : whenFalse;
+
+const step: MathFunction = (edge, x) => (x < edge ? 0 : 1);
+
+function freezeMathTable<T>(entries: Record<string, T>): Readonly<Record<string, T>> {
+  // A null prototype keeps lookups such as "constructor" or "toString" from
+  // accidentally resolving to Object.prototype members.
+  const table = Object.create(null) as Record<string, T>;
+  for (const key of Object.keys(entries)) table[key] = entries[key];
+  return Object.freeze(table);
+}
+
+export const MATH_FUNCTIONS: Readonly<Record<string, MathFunction>> = freezeMathTable({
   abs: Math.abs,
   acos: Math.acos,
   asin: Math.asin,
@@ -32,10 +77,13 @@ const FUNCTIONS: Record<string, (...args: number[]) => number> = {
   floor: Math.floor,
   fract: (value) => value - Math.floor(value),
   hypot: Math.hypot,
+  ifelse,
+  lerp: mix,
   ln: Math.log,
   log: Math.log10,
   max: Math.max,
   min: Math.min,
+  mix,
   mod: (value, divisor) => value - divisor * Math.floor(value / divisor),
   pow: Math.pow,
   rad: (degrees) => (degrees * Math.PI) / 180,
@@ -43,16 +91,60 @@ const FUNCTIONS: Record<string, (...args: number[]) => number> = {
   sign: Math.sign,
   sin: Math.sin,
   sinh: Math.sinh,
+  smoothstep,
   sqrt: Math.sqrt,
+  step,
   tan: Math.tan,
   tanh: Math.tanh,
-};
+});
 
-const CONSTANTS: Record<string, number> = {
+export const MATH_CONSTANTS: Readonly<Record<string, number>> = freezeMathTable({
   e: Math.E,
   pi: Math.PI,
   tau: Math.PI * 2,
-};
+});
+
+/**
+ * Accepted argument counts for each built-in function. This is shared metadata
+ * for the timeline program compiler; compileExpression itself still relies on
+ * JavaScript argument semantics and does not enforce arity.
+ * Variadic functions (max, min, hypot) accept 1..64 arguments.
+ */
+export const MATH_FUNCTION_ARITY: Readonly<Record<string, MathFunctionArity>> = freezeMathTable({
+  abs: { min: 1, max: 1 },
+  acos: { min: 1, max: 1 },
+  asin: { min: 1, max: 1 },
+  atan: { min: 1, max: 1 },
+  atan2: { min: 2, max: 2 },
+  ceil: { min: 1, max: 1 },
+  clamp: { min: 3, max: 3 },
+  cos: { min: 1, max: 1 },
+  cosh: { min: 1, max: 1 },
+  deg: { min: 1, max: 1 },
+  exp: { min: 1, max: 1 },
+  floor: { min: 1, max: 1 },
+  fract: { min: 1, max: 1 },
+  hypot: { min: 1, max: 64 },
+  ifelse: { min: 3, max: 3 },
+  lerp: { min: 3, max: 3 },
+  ln: { min: 1, max: 1 },
+  log: { min: 1, max: 1 },
+  max: { min: 1, max: 64 },
+  min: { min: 1, max: 64 },
+  mix: { min: 3, max: 3 },
+  mod: { min: 2, max: 2 },
+  pow: { min: 2, max: 2 },
+  rad: { min: 1, max: 1 },
+  round: { min: 1, max: 1 },
+  sign: { min: 1, max: 1 },
+  sin: { min: 1, max: 1 },
+  sinh: { min: 1, max: 1 },
+  smoothstep: { min: 3, max: 3 },
+  sqrt: { min: 1, max: 1 },
+  step: { min: 2, max: 2 },
+  tan: { min: 1, max: 1 },
+  tanh: { min: 1, max: 1 },
+});
 
 export class ExpressionError extends Error {
   constructor(message: string) {
@@ -223,7 +315,7 @@ function evaluateNode(node: Node, variables: Record<string, number>): number {
     case 'variable': {
       const value = Object.prototype.hasOwnProperty.call(variables, node.name)
         ? variables[node.name]
-        : CONSTANTS[node.name];
+        : MATH_CONSTANTS[node.name];
       if (value === undefined) throw new ExpressionError(`Unknown variable "${node.name}".`);
       return value;
     }
@@ -248,7 +340,7 @@ function evaluateNode(node: Node, variables: Record<string, number>): number {
       return Number.NaN;
     }
     case 'call': {
-      const fn = FUNCTIONS[node.name];
+      const fn = MATH_FUNCTIONS[node.name];
       if (!fn) throw new ExpressionError(`Unknown function "${node.name}".`);
       return fn(...node.args.map((arg) => evaluateNode(arg, variables)));
     }

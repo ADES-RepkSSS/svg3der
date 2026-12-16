@@ -2,6 +2,8 @@
 
 Date: 2026-12-16
 
+> Historical note: following [docs/editor-08.md](editor-08.md), the fullscreen preview is no longer a static click-to-exit view — it has a drag/WASD fly camera, Space playback, a toolbar, and a non-looping timeline reaching its end auto-exits fullscreen. The 视图 menu also gained a 时间轴 item, and a timeline/fx-expression system was added. The copy/paste, intersection, menu, New File and journal behaviour in this document remains current.
+
 This round implements the next requested feature set:
 
 1. **Copy/paste** for selected objects (same plane and cross-plane), whole-plane content merge, and copying a whole plane as a new plane.
